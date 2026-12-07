@@ -285,27 +285,6 @@ export default function Index() {
         ))}
       </div>
       </div>
-      <div className="px-4 print:hidden">
-        <button type="button" disabled={savingImage}
-          className="rounded border border-gray-500 px-3 py-2 disabled:opacity-50"
-          onClick={async () => {
-            if (!calendarRef.current || savingImage) return;
-            setSavingImage(true);
-            setImageStatus("");
-            try {
-              const { saveCalendarImage } = await import("../src/saveCalendarImage");
-              await saveCalendarImage(calendarRef.current, title);
-              setImageStatus("PNG downloaded.");
-            } catch {
-              setImageStatus("Could not save the image. Try a shorter calendar or another browser.");
-            } finally {
-              setSavingImage(false);
-            }
-          }}>
-          {savingImage ? "Preparing image…" : "Save image"}
-        </button>
-        <span role="status" className="ml-2">{imageStatus}</span>
-      </div>
       <details className="p-4 print:hidden">
         <summary className="p-2 bg-gray-100 border border-gray-500 border-solid rounded cursor-pointer">
           Edit
@@ -338,6 +317,27 @@ export default function Index() {
           <p role="status">{message}</p>
         </details>
       </details>
+      <div className="px-4 print:hidden">
+        <button type="button" disabled={savingImage}
+          className="rounded border border-gray-500 px-3 py-2 disabled:opacity-50"
+          onClick={async () => {
+            if (!calendarRef.current || savingImage) return;
+            setSavingImage(true);
+            setImageStatus("");
+            try {
+              const { saveCalendarImage } = await import("../src/saveCalendarImage");
+              await saveCalendarImage(calendarRef.current, title);
+              setImageStatus("PNG downloaded.");
+            } catch {
+              setImageStatus("Could not save the image. Try a shorter calendar or another browser.");
+            } finally {
+              setSavingImage(false);
+            }
+          }}>
+          {savingImage ? "Preparing image…" : "Save image"}
+        </button>
+        <span role="status" className="ml-2">{imageStatus}</span>
+      </div>
     </div>
   );
 }
