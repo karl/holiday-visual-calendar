@@ -1,8 +1,8 @@
 import { addDays, format, getDay, isValid, parse } from "date-fns";
 import type { MetaFunction } from "@vercel/remix";
-import {
-  useMemo,
-} from "react";
+import { useMemo, useState } from "react";
+import { useSearchParams } from "@remix-run/react";
+import { makePlan, readPlan, type Day, type DayColor } from "../src/calendarJson";
 import { EditableText } from "../src/EditableText";
 import { useSearchParamForInput } from "../src/useSearchParamForInput";
 
@@ -16,16 +16,6 @@ export const meta: MetaFunction = ({ location }) => {
 
   return [{ title: title }];
 };
-
-type DayColor =
-  | "red"
-  | "orange"
-  | "yellow"
-  | "green"
-  | "teal"
-  | "blue"
-  | "purple"
-  | "pink";
 
 type ColorInfo = {
   background: string;
@@ -76,14 +66,6 @@ const colors: Record<DayColor, ColorInfo> = {
   },
 };
 
-type Day = {
-  type?: "blank" | "addPlaceholder";
-  name?: string;
-  description?: string;
-  color?: DayColor;
-  image?: string;
-};
-
 const defaultStartDate = format(new Date(), "yyyy-MM-dd");
 
 const defaultEvents = `Home, blue, Daddy, https://tjh.com/wp-content/uploads/2023/06/TJH_HERO_TJH-HOME@2x-1-1536x1021.webp
@@ -105,15 +87,6 @@ const parseEvents = (events: string): Array<Day> => {
     });
 };
 
-const formatEvents = (days: Array<Day>): string => {
-  return days
-    .map((day) => {
-      const parts = [day.description, day.color, day.name, day.image];
-      return parts.filter(part => !!part).join(", ");
-    })
-    .join("\n");
-};
-
 const placeholderDay: Day = { type: "addPlaceholder" };
 
 export default function Index() {
@@ -126,7 +99,56 @@ export default function Index() {
     startDate = parse(defaultStartDate, "yyyy-MM-dd", new Date());
   }
 
-  const parsedDays = useMemo(() => parseEvents(events), [events]);
+  const [params, setParams] = useSearchParams();
+  const dated = params.get("eventsV1");
+  const [draft, setDraft] = useState("");
+  const [message, setMessage] = useState("");
+  const stored = useMemo(() => {
+    if (dated === null) return null;
+    try {
+      return readPlan(JSON.stringify({ version: 1, title, start, events: JSON.parse(dated) }));
+    } catch (error) {
+      return error instanceof Error ? error.message : "Invalid eventsV1.";
+    }
+  }, [dated, title, start]);
+  const parsedDays = stored && typeof stored !== "string" ? stored.days : parseEvents(events);
+  function save(plan: ReturnType<typeof makePlan>) {
+    const next = new URLSearchParams(params);
+    next.set("title", plan.title);
+    next.set("start", plan.start);
+    next.delete("events");
+    next.set("eventsV1", JSON.stringify(plan.events));
+    setParams(next, { preventScrollReset: true });
+  }
+  function saveDays(updated: Day[]) {
+    if (dated === null && updated.length > 0) {
+      const rows = updated.map(day => [day.description ?? "", day.color ?? "",
+        ...(day.name ? [day.name] : []), ...(day.image ? [day.image] : [])].join(", ")).join("\n");
+      const decoded = parseEvents(rows);
+      if (decoded.length === updated.length && decoded.every((day, index) =>
+        (["description", "color", "image", "name"] as const).every(key =>
+          (day[key] ?? "") === (updated[index][key] ?? "")))) {
+        setEvents(rows);
+        return;
+      }
+    }
+    const plan = makePlan(title, startDate, updated);
+    try { readPlan(JSON.stringify(plan)); save(plan); setMessage(""); }
+    catch (error) { setMessage((error as Error).message); }
+  }
+  function importDraft() {
+    try {
+      const plan = readPlan(draft);
+      save(makePlan(plan.title, parse(plan.start, "yyyy-MM-dd", new Date()), plan.days));
+      setMessage("Calendar imported.");
+    } catch (error) { setMessage((error as Error).message); }
+  }
+  async function copyJson() {
+    const text = JSON.stringify(makePlan(title, startDate, parsedDays), null, 2);
+    setDraft(text);
+    try { await navigator.clipboard.writeText(text); setMessage("Calendar JSON copied."); }
+    catch { setMessage("Select and copy the JSON in the text box."); }
+  }
   const days = useMemo(() => [...parsedDays, placeholderDay], [parsedDays]);
 
   // Add padding days to the beginning and end of the month
@@ -180,7 +202,7 @@ export default function Index() {
                     key={dayIndex}
                     className="size-40 rounded-md hover:bg-gray-100 text-gray-300 hover:text-black print:invisible p-1 text-center"
                     onClick={() => {
-                      setEvents(`${events}\n, blue,`);
+                      saveDays([...parsedDays, { description: "", color: "blue" }]);
                     }}
                   >
                     +
@@ -188,29 +210,12 @@ export default function Index() {
                 );
               }
 
-              const setName = (newName: string) => {
-                const newDays = [...parsedDays];
-                newDays[
-                  weekIndex * 7 + dayIndex - numPaddingDaysBeginning
-                ].name = newName;
-                setEvents(formatEvents(newDays));
-              };
-
-              const setDescription = (newDescription: string) => {
-                const newDays = [...parsedDays];
-                newDays[
-                  weekIndex * 7 + dayIndex - numPaddingDaysBeginning
-                ].description = newDescription;
-                setEvents(formatEvents(newDays));
-              };
-
-              const deleteDay = () => {
-                const newDays = parsedDays.filter(
-                  (_, index) =>
-                    index !== weekIndex * 7 + dayIndex - numPaddingDaysBeginning
-                );
-                setEvents(formatEvents(newDays));
-              };
+              const index = weekIndex * 7 + dayIndex - numPaddingDaysBeginning;
+              const update = (change: Partial<Day>) =>
+                saveDays(parsedDays.map((item, i) => i === index ? { ...item, ...change } : item));
+              const deleteDay = () => saveDays(dated === null
+                ? parsedDays.filter((_, i) => i !== index)
+                : parsedDays.map((item, i) => i === index ? { type: "blank" } : item));
 
               const date = format(
                 addDays(
@@ -242,7 +247,7 @@ export default function Index() {
                           : {}
                       }
                     >
-                      <EditableText value={day.name ?? ""} onChange={setName} />
+                      <EditableText value={day.name ?? ""} onChange={name => update({ name })} />
                     </p>
                     <p
                       className="float-right px-1 text-sm text-white bg-black rounded-sm bg-opacity-15"
@@ -256,7 +261,7 @@ export default function Index() {
                   >
                     <EditableText
                       value={day.description ?? ""}
-                      onChange={setDescription}
+                      onChange={description => update({ description })}
                       placeholder="Description"
                     />
                   </h2>
@@ -282,16 +287,33 @@ export default function Index() {
           title={title}
           onTitleChange={(newTitle) => setTitle(newTitle)}
           start={start}
-          onStartChange={(newStart) => setStart(newStart)}
+          onStartChange={(newStart) => {
+            if (dated === null) return setStart(newStart);
+            const next = parse(newStart, "yyyy-MM-dd", new Date());
+            if (isValid(next)) save(makePlan(title, next, parsedDays));
+          }}
+          structured={dated !== null}
           events={events}
           onEventsChange={(newEvents) => setEvents(newEvents)}
         />
+        {typeof stored === "string" && <p role="alert">Invalid share link. {stored}</p>}
+        <div className="p-4">
+          <label htmlFor="calendar-json" className="block font-bold">Calendar JSON</label>
+          <textarea id="calendar-json" rows={6} className="w-full border p-2 font-mono"
+            value={draft} onChange={event => { setDraft(event.target.value); setMessage(""); }} />
+          <div className="flex gap-4">
+            <button className="underline" onClick={copyJson}>Copy JSON</button>
+            <button className="underline" onClick={importDraft}>Import JSON</button>
+          </div>
+          <p role="status">{message}</p>
+        </div>
       </details>
     </div>
   );
 }
 
 type EditHolidayCalendarProps = {
+  structured: boolean;
   startDate: Date;
   title: string;
   onTitleChange: (title: string) => void;
@@ -302,6 +324,7 @@ type EditHolidayCalendarProps = {
 };
 
 export const EditHolidayCalendar = ({
+  structured,
   startDate,
   title,
   onTitleChange,
@@ -340,7 +363,7 @@ export const EditHolidayCalendar = ({
         </label>
         <input
           id="startDate"
-          type="text"
+          type={structured ? "date" : "text"}
           name="startDate"
           className="w-full px-3 py-2 leading-tight text-gray-700 border rounded shadow appearance-none focus:outline-none focus:shadow-outline"
           value={start}
@@ -350,7 +373,7 @@ export const EditHolidayCalendar = ({
         />
       </div>
 
-      <div className="mb-4">
+      {structured ? <p>Use Copy JSON to edit all event fields, then Import JSON to apply your changes.</p> : <div className="mb-4">
         <label
           htmlFor="events"
           className="block mb-2 text-sm font-bold text-gray-700"
@@ -383,7 +406,7 @@ export const EditHolidayCalendar = ({
             }}
           />
         </div>
-      </div>
+      </div>}
     </div>
   );
 };
