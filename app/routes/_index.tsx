@@ -1,6 +1,6 @@
 import { addDays, format, getDay, isValid, parse } from "date-fns";
 import type { MetaFunction } from "@vercel/remix";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "@remix-run/react";
 import { makePlan, readPlan, type Day, type DayColor } from "../src/calendarJson";
 import { EditableText } from "../src/EditableText";
@@ -90,6 +90,9 @@ const parseEvents = (events: string): Array<Day> => {
 const placeholderDay: Day = { type: "addPlaceholder" };
 
 export default function Index() {
+  const calendarRef = useRef<HTMLDivElement>(null);
+  const [savingImage, setSavingImage] = useState(false);
+  const [imageStatus, setImageStatus] = useState("");
   const [title, setTitle] = useSearchParamForInput("title", "Holiday Calendar");
   const [start, setStart] = useSearchParamForInput("start", defaultStartDate);
   const [events, setEvents] = useSearchParamForInput("events", defaultEvents);
@@ -179,6 +182,7 @@ export default function Index() {
 
   return (
     <div className="min-w-[1200px]">
+      <div ref={calendarRef} className="flow-root">
       <h1 className="m-6 text-5xl font-bold text-center text-gray-800 print:hidden">
         <EditableText value={title} onChange={setTitle} placeholder="Title" />
       </h1>
@@ -188,6 +192,7 @@ export default function Index() {
       >
         {weeks.map((week, weekIndex) => (
           <div
+            data-export-empty={week.some(day => day.type === "addPlaceholder") && week.every(day => day.type) || undefined}
             key={weekIndex}
             className="flex justify-center gap-2 break-inside-avoid-page"
           >
@@ -199,6 +204,7 @@ export default function Index() {
               if (day.type === "addPlaceholder") {
                 return (
                   <button
+                    data-export-placeholder
                     key={dayIndex}
                     className="size-40 rounded-md hover:bg-gray-100 text-gray-300 hover:text-black print:invisible p-1 text-center"
                     onClick={() => {
@@ -266,6 +272,7 @@ export default function Index() {
                     />
                   </h2>
                   <button
+                    data-html2canvas-ignore
                     onClick={deleteDay}
                     className="opacity-0 group-hover:opacity-100 absolute top-1/2 right-1 transform -translate-y-1/2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center font-bold"
                   >
@@ -276,6 +283,7 @@ export default function Index() {
             })}
           </div>
         ))}
+      </div>
       </div>
       <details className="p-4 print:hidden">
         <summary className="p-2 bg-gray-100 border border-gray-500 border-solid rounded cursor-pointer">
@@ -309,6 +317,27 @@ export default function Index() {
           <p role="status">{message}</p>
         </details>
       </details>
+      <div className="px-4 print:hidden">
+        <button type="button" disabled={savingImage}
+          className="rounded border border-gray-500 px-3 py-2 disabled:opacity-50"
+          onClick={async () => {
+            if (!calendarRef.current || savingImage) return;
+            setSavingImage(true);
+            setImageStatus("");
+            try {
+              const { saveCalendarImage } = await import("../src/saveCalendarImage");
+              await saveCalendarImage(calendarRef.current, title);
+              setImageStatus("PNG downloaded.");
+            } catch {
+              setImageStatus("Could not save the image. Try a shorter calendar or another browser.");
+            } finally {
+              setSavingImage(false);
+            }
+          }}>
+          {savingImage ? "Preparing image…" : "Save image"}
+        </button>
+        <span role="status" className="ml-2">{imageStatus}</span>
+      </div>
     </div>
   );
 }

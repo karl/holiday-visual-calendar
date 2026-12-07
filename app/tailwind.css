@@ -1,3 +1,9 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* html2canvas measures text baselines with a 1px inline image in the document body.
+   Tailwind's block image reset would put the measurement on the next line. */
+body > div > img[width="1"][height="1"][src^="data:image/gif;base64,"] {
+  display: inline;
+}
