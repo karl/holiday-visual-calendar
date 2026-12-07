@@ -297,8 +297,9 @@ export default function Index() {
           onEventsChange={(newEvents) => setEvents(newEvents)}
         />
         {typeof stored === "string" && <p role="alert">Invalid share link. {stored}</p>}
-        <div className="p-4">
-          <label htmlFor="calendar-json" className="block font-bold">Calendar JSON</label>
+        <details className="p-4">
+          <summary className="cursor-pointer font-bold">Calendar JSON</summary>
+          <label htmlFor="calendar-json" className="sr-only">Calendar JSON</label>
           <textarea id="calendar-json" rows={6} className="w-full border p-2 font-mono"
             value={draft} onChange={event => { setDraft(event.target.value); setMessage(""); }} />
           <div className="flex gap-4">
@@ -306,7 +307,7 @@ export default function Index() {
             <button className="underline" onClick={importDraft}>Import JSON</button>
           </div>
           <p role="status">{message}</p>
-        </div>
+        </details>
       </details>
     </div>
   );
@@ -373,7 +374,7 @@ export const EditHolidayCalendar = ({
         />
       </div>
 
-      {structured ? <p>Use Copy JSON to edit all event fields, then Import JSON to apply your changes.</p> : <div className="mb-4">
+      {!structured && <div className="mb-4">
         <label
           htmlFor="events"
           className="block mb-2 text-sm font-bold text-gray-700"

@@ -24,7 +24,7 @@ Encode each whole parameter value once with `URLSearchParams`. A newline becomes
 
 ## Copy or import JSON (version 1)
 
-Expand **Edit** and choose **Copy JSON** to put the current plan in the text box and on the clipboard. To replace the calendar, paste a complete plan in that box and choose **Import JSON**. A validation error leaves the current calendar and URL intact.
+Expand **Edit**, open **Calendar JSON**, and choose **Copy JSON** to put the current plan in the text box and on the clipboard. To replace the calendar, paste a complete plan in that box and choose **Import JSON**. A validation error leaves the current calendar and URL intact.
 
 ```json
 {
