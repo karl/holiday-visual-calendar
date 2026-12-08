@@ -17,7 +17,7 @@ async function body(request: Request, max: number) {
   return Buffer.concat(chunks);
 }
 async function handle({request,params}: LoaderFunctionArgs | ActionFunctionArgs) {
-  const json = (value: unknown, status = 200) => Response.json(value,{status,headers:privateHeaders});
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status,headers:{...privateHeaders,"Content-Type":"application/json; charset=utf-8"}});
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) return fail(503,"Private calendar storage has not been configured.");
     const id = params.id!, url = new URL(request.url), op = url.searchParams.get("op") ?? "save";
