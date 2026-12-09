@@ -16,6 +16,8 @@ export default function SharedCalendar() {
   const [status,message] = useState("Opening calendar…"), [busy,working] = useState(false);
   const [json,setJson] = useState(""), [images,setImages] = useState<Record<string,string>>({});
   const [date,setDate] = useState(""), [conflict,setConflict] = useState(false);
+  const [saving,setSaving] = useState(false);
+  const [saveFailed,setSaveFailed] = useState(false);
   const [manualLink,setManualLink] = useState("");
   const grid = useRef<HTMLDivElement>(null), lock = useRef(false);
   const dirty = !!plan && JSON.stringify(plan) !== JSON.stringify(saved?.plan);
@@ -72,6 +74,45 @@ export default function SharedCalendar() {
     void load();
     return ()=>{live=false;urls.forEach(url=>URL.revokeObjectURL(url));};
   },[assets,call]);
+  useEffect(() => {
+    if (!editing || !saved || !plan || !dirty || conflict || busy || saving || saveFailed) return;
+    const timer = window.setTimeout(async () => {
+      if (lock.current) return;
+      lock.current = true;
+      setSaving(true);
+      message("");
+      try {
+        const response = await call("?op=save", {
+          method: "POST",
+          headers: {"If-Match": saved.revision},
+          body: JSON.stringify(plan),
+        });
+        const next: CalendarState = await response.json();
+        setSaved(next);
+        // Keep edits typed while this revision was in flight.
+        setPlan(current => current === plan ? next.plan : current);
+        message("Saved.");
+      } catch (error) {
+        setSaveFailed(true);
+        message((error as Error).message);
+      } finally {
+        lock.current = false;
+        setSaving(false);
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [editing, saved, plan, dirty, conflict, busy, saving, saveFailed, call]);
+
+  useEffect(() => {
+    if (!dirty && !saving) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, saving]);
+
   async function mutate(op: string, body?: BodyInit, extra = "") {
     if (!saved || lock.current) return;
     lock.current=true; working(true);
@@ -106,10 +147,10 @@ export default function SharedCalendar() {
           if (e.target.value && format(parseISO(e.target.value),"yyyy-MM-dd") === e.target.value)
             setPlan(makePlan(plan.title,parseISO(e.target.value),parsed.days));
         }}/></label>
-        <div><button className="border rounded px-3 py-1" disabled={!dirty || conflict} onClick={()=>mutate("save",JSON.stringify(plan))}>Save changes</button> {dirty && "Unsaved changes"}</div>
-        {conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));setPlan(undefined);setSaved(undefined);setConflict(false);}}>Keep draft in JSON box and load latest</button>}
+        {saveFailed && dirty && !conflict && <button className="underline" onClick={()=>setSaveFailed(false)}>Retry save</button>}
+        {conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));setPlan(undefined);setSaved(undefined);setConflict(false);setSaveFailed(false);}}>Keep draft in JSON box and load latest</button>}
         {selected && <div><label>Photo for <select value={selected} onChange={e=>setDate(e.target.value)}>{plan.events.map(e=><option key={e.date}>{e.date}</option>)}</select></label>
-          <label className="ml-3">Choose photo <input type="file" disabled={dirty || conflict} accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" onChange={e=>{
+          <label className="ml-3">Choose photo <input type="file" disabled={dirty || saving || conflict} accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(!file)return;
             if(file.size>4000000){message("Choose a photo under 4 MB. Export a smaller JPEG from iPhone Preview if needed.");return;}
             void mutate("photo",file,"&date="+selected);
@@ -117,14 +158,14 @@ export default function SharedCalendar() {
         <details><summary>Sharing links</summary><p>Anyone with the edit link can change the calendar and replace both links.</p>
           {(["view","edit"] as const).map(scope=><div key={scope}>
             <button className="underline mr-3" onClick={()=>copy(link(scope==="edit"?key:saved.viewKey!),true)}>Copy {scope} link</button>
-            <button disabled={dirty || conflict} className="underline" onClick={()=>{if(confirm("Revoke the existing "+scope+" link for everyone?")) void mutate("rotate-"+scope);}}>Replace {scope} link</button>
+            <button disabled={dirty || saving || conflict} className="underline" onClick={()=>{if(confirm("Revoke the existing "+scope+" link for everyone?")) void mutate("rotate-"+scope);}}>Replace {scope} link</button>
           </div>)}{manualLink && <input aria-label="Link to copy" value={manualLink} readOnly onFocus={e=>e.target.select()}/>}</details>
       </fieldset>}
       <details><summary>Calendar JSON</summary><textarea aria-label="Calendar JSON" className="w-full border font-mono" rows={5} value={json} onChange={e=>setJson(e.target.value)}/>
         <button className="underline mr-3" onClick={()=>{const text=JSON.stringify(plan,null,2);setJson(text);void copy(text);}}>Copy JSON</button>
-        {editing && <button disabled={busy} className="underline" onClick={()=>{try{setPlan(parsePlan(json));message("Imported into draft. Save changes to publish.");}catch(e){message((e as Error).message);}}}>Import JSON</button>}</details>
+        {editing && <button disabled={busy} className="underline" onClick={()=>{try{setPlan(parsePlan(json));message("Imported.");}catch(e){message((e as Error).message);}}}>Import JSON</button>}</details>
       <button disabled={!photosLoaded || busy} className="border rounded px-3 py-1" onClick={async()=>{if(!grid.current)return;try{await saveCalendarImage(grid.current,plan.title);message("PNG downloaded.");}catch{message("PNG export failed.");}}}>Save image</button>
-      <p role="status">{status}</p>
+      <p role="status">{saving ? "Saving…" : dirty && !conflict && !saveFailed ? "Waiting to save…" : status}</p>
     </section>
   </main>;
 }
