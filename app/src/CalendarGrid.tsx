@@ -94,6 +94,17 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
     dialog.current?.close();
   }
 
+  function deleteDay() {
+    if (!window.confirm("Delete " + label(source) + "?" +
+      (structured ? "" : " Later days will move back one date."))) return;
+    if (structured) {
+      editDay({ type: "blank" });
+    } else {
+      saveDays(parsedDays.filter((_, i) => i !== source));
+      dialog.current?.close();
+    }
+  }
+
   function dayAt(event: React.PointerEvent<HTMLButtonElement>) {
     const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-day-index]");
     if (!cell || !calendarRef.current?.contains(cell)) return;
@@ -183,9 +194,6 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
               const image = resolveImage ? resolveImage(day.image) : day.image;
               const update = (change: Partial<Day>) =>
                 saveDays(parsedDays.map((item, i) => i === index ? { ...item, ...change } : item));
-              const deleteDay = () => saveDays(!structured
-                ? parsedDays.filter((_, i) => i !== index)
-                : parsedDays.map((item, i) => i === index ? { type: "blank" } : item));
 
               const date = format(
                 addDays(
@@ -207,39 +215,6 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                   }}
                 >
                   <div>
-                    {editable && (
-                      <button
-                        type="button"
-                        data-html2canvas-ignore
-                        className="float-right ml-1 rounded bg-white/90 px-1 text-sm leading-5 text-gray-800 cursor-grab touch-none select-none print:hidden"
-                        aria-label={"Day options for " + label(index)}
-                        title="Day options or drag to swap"
-                        onClick={event => {
-                          if (event.detail === 0) openOptions(index);
-                        }}
-                        onPointerDown={event => {
-                          if (!event.isPrimary || event.button !== 0) return;
-                          event.currentTarget.setPointerCapture(event.pointerId);
-                          dragStart.current = { x: event.clientX, y: event.clientY };
-                        }}
-                        onPointerMove={event => {
-                          const start = dragStart.current;
-                          if (!start || !event.isPrimary) return;
-                          if (!dragging && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
-                          setDragging(true);
-                          setDropIndex(dayAt(event));
-                        }}
-                        onPointerUp={event => {
-                          if (!dragStart.current || !event.isPrimary) return;
-                          const target = dayAt(event);
-                          stopDrag();
-                          if (!dragging && target === index) openOptions(index);
-                          else if (target !== undefined) transfer(index, target, false);
-                        }}
-                        onPointerCancel={stopDrag}
-                        onLostPointerCapture={stopDrag}
-                      >•••</button>
-                    )}
                     <p
                       className={
                         "float-left px-1 text-sm text-white bg-black rounded-sm bg-opacity-15" +
@@ -253,12 +228,47 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                     >
                       {editable ? <EditableText value={day.name ?? ""} onChange={name => update({ name })} /> : day.name}
                     </p>
-                    <p
-                      className="float-right px-1 text-sm text-white bg-black rounded-sm bg-opacity-15"
-                      style={{ textShadow: "rgba(0, 0, 0, 0.3) 0 0 3px" }}
-                    >
-                      {date}
-                    </p>
+                    <div className="relative float-right">
+                      <p
+                        className="px-1 text-sm text-white bg-black rounded-sm bg-opacity-15"
+                        style={{ textShadow: "rgba(0, 0, 0, 0.3) 0 0 3px" }}
+                      >
+                        {date}
+                      </p>
+                      {editable && (
+                        <button
+                          type="button"
+                          data-html2canvas-ignore
+                          className="absolute top-full mt-1 right-0 z-10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 rounded bg-white/90 px-2 py-1 text-sm leading-5 text-gray-800 cursor-grab touch-none select-none print:hidden"
+                          aria-label={"Day options for " + label(index)}
+                          title="Day options or drag to swap"
+                          onClick={event => {
+                            if (event.detail === 0) openOptions(index);
+                          }}
+                          onPointerDown={event => {
+                            if (!event.isPrimary || event.button !== 0) return;
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                            dragStart.current = { x: event.clientX, y: event.clientY };
+                          }}
+                          onPointerMove={event => {
+                            const start = dragStart.current;
+                            if (!start || !event.isPrimary) return;
+                            if (!dragging && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
+                            setDragging(true);
+                            setDropIndex(dayAt(event));
+                          }}
+                          onPointerUp={event => {
+                            if (!dragStart.current || !event.isPrimary) return;
+                            const target = dayAt(event);
+                            stopDrag();
+                            if (!dragging && target === index) openOptions(index);
+                            else if (target !== undefined) transfer(index, target, false);
+                          }}
+                          onPointerCancel={stopDrag}
+                          onLostPointerCapture={stopDrag}
+                        >•••</button>
+                      )}
+                    </div>
                   </div>
                   {editable && choosePhoto && (
                     <button
@@ -279,13 +289,6 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                       placeholder="Description"
                     /> : day.description}
                   </h2>
-                  {editable && <button
-                    data-html2canvas-ignore
-                    onClick={deleteDay}
-                    className="opacity-0 group-hover:opacity-100 absolute top-1/2 right-1 transform -translate-y-1/2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center font-bold"
-                  >
-                    &times;
-                  </button>}
                 </div>
               );
             })}
@@ -318,6 +321,7 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                   editDay({ description: "", color: "blue" });
                 }
               }}>Clear day</button>
+              <button className="block w-full py-2 text-left text-red-700" onClick={deleteDay}>Delete day</button>
             </>
           ) : (
             <>
