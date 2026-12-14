@@ -1,3 +1,4 @@
+import { CalendarControls, Spinner } from "../src/CalendarControls";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "@remix-run/react";
 import { format, parseISO } from "date-fns";
@@ -13,7 +14,8 @@ export default function SharedCalendar() {
   const endpoint = "/api/calendar/"+id;
   const [key,setKey] = useState("");
   const [saved,setSaved] = useState<CalendarState>(), [plan,setPlan] = useState<Plan>();
-  const [status,message] = useState("Opening calendar…"), [busy,working] = useState(false);
+  const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [status,message] = useState(""), [busy,working] = useState(false);
   const [json,setJson] = useState(""), [images,setImages] = useState<Record<string,string>>({});
   const photoInput = useRef<HTMLInputElement>(null);
   const photoDate = useRef("");
@@ -64,6 +66,7 @@ export default function SharedCalendar() {
   useEffect(()=>{
     let live = true; const urls: string[] = [];
     setImages({});
+    setLoadingPhotos(assets !== "[]");
     async function load() {
       const mapped: Record<string,string> = {};
       await Promise.all((JSON.parse(assets) as string[]).map(async asset=>{
@@ -72,7 +75,7 @@ export default function SharedCalendar() {
           if (live) { const url = URL.createObjectURL(blob); urls.push(url); mapped[asset]=url; }
         } catch(e) {if (live) message((e as Error).message);}
       }));
-      if (live) setImages(mapped);
+      if (live) { setImages(mapped); setLoadingPhotos(false); }
     }
     void load();
     return ()=>{live=false;urls.forEach(url=>URL.revokeObjectURL(url));};
@@ -141,7 +144,12 @@ export default function SharedCalendar() {
     try {await navigator.clipboard.writeText(value);message("Copied.");}
     catch {if (isLink) setManualLink(value);message("Select and copy the text.");}
   }
-  if (!saved || !plan) return <main className="p-4" role="status">{status}</main>;
+  if (!saved || !plan) return (
+    <main className="flex min-h-[65vh] flex-col items-center justify-center gap-4 p-4 text-center font-medium text-slate-600" role="status">
+      {!status && <Spinner large />}
+      {status || "Opening calendar…"}
+    </main>
+  );
   const parsed = readPlan(JSON.stringify(plan));
   const link = (token: string) => location.origin + location.pathname + "#" + token;
   function resolveImage(image?: string) {
@@ -162,14 +170,21 @@ export default function SharedCalendar() {
   return <main>
     <div className="overflow-x-auto"><div className="min-w-[1200px]"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
       calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={parsed.days} resolveImage={resolveImage} saveDays={updateDays} editable={editing && !uploading} choosePhoto={conflict || saveFailed ? undefined : choosePhoto} structured /></div></div>
-    <section className="p-4 space-y-3 print:hidden">
+    <div className="text-center text-sm text-slate-600 print:hidden">
+      <p role="status" className="flex items-center justify-center gap-2 empty:hidden">
+        {(saving || busy || loadingPhotos) && <Spinner />}
+        {saving ? "Saving…" : dirty && !conflict && !saveFailed ? "Waiting to save…" :
+          busy ? (status === "Uploading photo…" ? status : "Updating link…") : loadingPhotos ? "Loading photos…" : status}
+      </p>
+        {editing && saveFailed && dirty && !conflict && <button className="underline" onClick={()=>setSaveFailed(false)}>Retry save</button>}
+        {editing && conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));message("");setPlan(undefined);setSaved(undefined);setConflict(false);setSaveFailed(false);}}>Keep draft in JSON box and load latest</button>}
+    </div>
+    <CalendarControls>
       {editing && <fieldset disabled={uploading} className="space-y-3">
         <label>Start date <input type="date" value={plan.start} onChange={e=>{
           if (e.target.value && format(parseISO(e.target.value),"yyyy-MM-dd") === e.target.value)
             setPlan(makePlan(plan.title,parseISO(e.target.value),parsed.days));
         }}/></label>
-        {saveFailed && dirty && !conflict && <button className="underline" onClick={()=>setSaveFailed(false)}>Retry save</button>}
-        {conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));setPlan(undefined);setSaved(undefined);setConflict(false);setSaveFailed(false);}}>Keep draft in JSON box and load latest</button>}
         <input
           ref={photoInput}
           type="file"
@@ -196,7 +211,6 @@ export default function SharedCalendar() {
         <button className="underline mr-3" onClick={()=>{const text=JSON.stringify(plan,null,2);setJson(text);void copy(text);}}>Copy JSON</button>
         {editing && <button disabled={uploading} className="underline" onClick={()=>{try{setPlan(parsePlan(json));message("Imported.");}catch(e){message((e as Error).message);}}}>Import JSON</button>}</details>
       <button disabled={!photosLoaded || busy} className="border rounded px-3 py-1" onClick={async()=>{if(!grid.current)return;try{await saveCalendarImage(grid.current,plan.title);message("PNG downloaded.");}catch{message("PNG export failed.");}}}>Save image</button>
-      <p role="status">{saving ? "Saving…" : dirty && !conflict && !saveFailed ? "Waiting to save…" : status}</p>
-    </section>
+    </CalendarControls>
   </main>;
 }

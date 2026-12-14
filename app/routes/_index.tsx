@@ -1,3 +1,4 @@
+import { CalendarControls, Spinner } from "../src/CalendarControls";
 import { addDays, format, getDay, isValid, parse } from "date-fns";
 import type { MetaFunction } from "@vercel/remix";
 import { useMemo, useRef, useState } from "react";
@@ -107,10 +108,7 @@ export default function Index() {
   return (
     <div className="min-w-[1200px]">
       <CalendarGrid {...{title,setTitle,startDate,parsedDays,saveDays,calendarRef}} editable structured={dated !== null} />
-      <details className="p-4 print:hidden">
-        <summary className="p-2 bg-gray-100 border border-gray-500 border-solid rounded cursor-pointer">
-          Edit
-        </summary>
+      <CalendarControls>
 
         {typeof stored !== "string" && <CreateCalendar plan={() => makePlan(title,startDate,parsedDays)} />}
         <EditHolidayCalendar
@@ -139,8 +137,7 @@ export default function Index() {
           </div>
           <p role="status">{message}</p>
         </details>
-      </details>
-      <div className="px-4 print:hidden">
+        <div className="px-4">
         <button type="button" disabled={savingImage}
           className="rounded border border-gray-500 px-3 py-2 disabled:opacity-50"
           onClick={async () => {
@@ -157,10 +154,11 @@ export default function Index() {
               setSavingImage(false);
             }
           }}>
-          {savingImage ? "Preparing image…" : "Save image"}
+          {savingImage && <Spinner />} {savingImage ? "Preparing image…" : "Save image"}
         </button>
         <span role="status" className="ml-2">{imageStatus}</span>
-      </div>
+        </div>
+      </CalendarControls>
     </div>
   );
 }
