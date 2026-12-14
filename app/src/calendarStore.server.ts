@@ -1,4 +1,4 @@
-import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { put, get, del, BlobPreconditionFailedError } from "@vercel/blob";
 import sharp from "sharp";
 import { parsePlan, photoId, type Plan, type Access } from "./saved";
@@ -48,7 +48,46 @@ export async function preparePhoto(input: Uint8Array) {
     return await img.rotate().resize({width:1600,height:1600,fit:"inside",withoutEnlargement:true}).flatten({background:"#fff"}).jpeg({quality:80}).toBuffer();
   } catch { return fail(415, "Choose a still JPEG, PNG or WebP. If your HEIC cannot open, export it as JPEG on iPhone."); }
 }
-export function calendars(store = blobStore) {
+type Invite = { nonce: string; expires: string; used: number };
+const invitePath = "invites/current.json";
+const limit = 50;
+function inviteToken(owner: string, nonce: string) {
+  const signature = createHmac("sha256", owner).update("calendar-invite:" + nonce).digest("base64url");
+  return "invite." + nonce + "." + signature;
+}
+
+export function calendars(store = blobStore, now = () => new Date()) {
+  async function currentInvite() {
+    const obj = await store.read(invitePath);
+    if (!obj) return null;
+    const row: Invite = await new Response(obj.stream).json();
+    if (!obj.etag || !/^[a-f0-9]{32}$/.test(row.nonce) || !Number.isFinite(Date.parse(row.expires)) ||
+        !Number.isInteger(row.used) || row.used < 0 || row.used > limit) {
+      return fail(503, "Invite unavailable.");
+    }
+    return { row, etag: obj.etag };
+  }
+
+  async function saveInvite(row: Invite, etag?: string) {
+    try {
+      await store.write(invitePath, JSON.stringify(row), "application/json", etag);
+    } catch (e) {
+      if (e instanceof CalendarError && e.status === 409) return fail(409, "Invite changed. Please try again.");
+      throw e;
+    }
+  }
+
+  async function reserve(owner: string, token: string) {
+    const nonce = /^invite\.([a-f0-9]{32})\.[\w-]{43}$/.exec(token)?.[1];
+    if (!nonce || !equalSecret(inviteToken(owner, nonce), token)) return fail(403, "Invalid invite.");
+    const current = await currentInvite();
+    if (!current || current.row.nonce !== nonce) return fail(403, "This invite has been replaced.");
+    const { row, etag } = current;
+    if (now().getTime() >= Date.parse(row.expires)) return fail(410, "This invite has expired.");
+    if (row.used >= limit) return fail(410, "All 50 calendars have been created.");
+    // Reserve before writing the calendar. Never release an ambiguous write on a timeout.
+    await saveInvite({ ...row, used: row.used + 1 }, etag);
+  }
   const meta = (id: string) => `calendars/${id}/plan.json`;
   const photo = (id: string, key: string) => `calendars/${id}/photos/${key}.jpg`;
   const today = () => new Date().toISOString().slice(0,10);
@@ -62,9 +101,23 @@ export function calendars(store = blobStore) {
     return {row, access, revision:obj.etag};
   }
   return {
-    async create(text: string) {
+    async invite(owner: string, replace = false) {
+      const current = await currentInvite();
+      let row = current?.row;
+      if (!row || replace) {
+        const expiry = new Date(now().getTime());
+        const month = expiry.getUTCMonth();
+        expiry.setUTCFullYear(expiry.getUTCFullYear() + 10);
+        if (month !== expiry.getUTCMonth()) expiry.setUTCDate(0);
+        row = { nonce: identifier(), expires: expiry.toISOString(), used: 0 };
+        await saveInvite(row, current?.etag);
+      }
+      return { token: inviteToken(owner, row.nonce), expires: row.expires, remaining: limit - row.used };
+    },
+    async create(text: string, invite?: { owner: string; token: string }) {
       const id = identifier(), editKey = secret(), viewKey = secret();
       const row: Calendar = { plan:validate(text,new Set()), viewKey, editHash:digest(editKey).toString("hex"), day:today(), writes:0 };
+      if (invite) await reserve(invite.owner, invite.token);
       await store.write(meta(id),JSON.stringify(row),"application/json");
       return {id, editKey, viewKey};
     },

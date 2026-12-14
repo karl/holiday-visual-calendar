@@ -30,10 +30,17 @@ async function handle({request,params}: LoaderFunctionArgs | ActionFunctionArgs)
     }
     if (request.method !== "POST") return fail(405,"Use POST.");
     if (request.headers.get("origin") !== url.origin) return fail(403,"Same-origin request required.");
-    if (id === "new") {
+    if (id === "new" || id === "invite") {
       const creator = process.env.CALENDAR_CREATE_KEY;
-      if (!creator || creator.length < 20 || !equalSecret(creator,key)) return fail(403,"A valid creation key is required.");
-      return json(await service.create((await body(request,128000)).toString()),201);
+      if (!creator || creator.length < 20) return fail(503, "Creation is unavailable.");
+      const owner = equalSecret(creator, key);
+      if (id === "invite") {
+        if (!owner) return fail(403, "Only the owner can manage the invite.");
+        return json(await service.invite(creator, op === "replace"));
+      }
+      if (!owner && !key.startsWith("invite.")) return fail(403, "A creation key or invite is required.");
+      const text = (await body(request,128000)).toString();
+      return json(await service.create(text, owner ? undefined : { owner: creator, token: key }), 201);
     }
     return json(await service.change(id,key,request.headers.get("if-match") ?? "",op,
       () => body(request,op === "photo" ? 4000000 : 128000), url.searchParams.get("date")));

@@ -68,3 +68,37 @@ test("private photos are decoded, stripped, scoped and removed on save",async()=
   await assert.rejects(preparePhoto(Buffer.from("<svg/>")),status(415));
   await assert.rejects(preparePhoto(new Uint8Array(4000001)),status(413));
 });
+
+test("one shared invite, 50 slots including simultaneous last use, no read access", async () => {
+  const api = calendars(memoryStore());
+  const owner = "test-only-owner-credential";
+  const invite = await api.invite(owner);
+  const grant = { owner, token: invite.token };
+  assert.deepEqual(await api.invite(owner), invite);
+  await assert.rejects(api.create("{}", grant), status(400));
+  await assert.rejects(api.create(sample, { ...grant, token: invite.token + "x" }), status(403));
+  assert.equal((await api.invite(owner)).remaining, 50);
+  const first = await api.create(sample, grant);
+  await assert.rejects(api.read(first.id, invite.token), status(403));
+  for (let i = 1; i < 49; i++) await api.create(sample, grant);
+  const attempts = await Promise.allSettled([api.create(sample, grant), api.create(sample, grant)]);
+  assert.equal(attempts.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal((await api.invite(owner)).remaining, 0);
+  await assert.rejects(api.create(sample, grant), status(410));
+  assert.equal((await api.read(first.id, first.editKey)).access, "edit");
+});
+
+test("replacement and ten-year expiry preserve existing calendars", async () => {
+  let clock = new Date("2026-12-14T12:00:00Z");
+  const api = calendars(memoryStore(), () => clock);
+  const owner = "another-test-owner-credential";
+  const old = await api.invite(owner);
+  const { token, expires } = await api.invite(owner, true);
+  assert.equal(expires, "2036-12-14T12:00:00.000Z");
+  await assert.rejects(api.create(sample, { owner, token: old.token }), status(403));
+  clock = new Date(Date.parse(expires) - 1);
+  const created = await api.create(sample, { owner, token });
+  clock = new Date(expires);
+  await assert.rejects(api.create(sample, { owner, token }), status(410));
+  assert.equal((await api.read(created.id, created.viewKey)).access, "view");
+});
