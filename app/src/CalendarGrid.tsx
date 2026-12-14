@@ -59,7 +59,9 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
   calendarRef:RefObject<HTMLDivElement>; editable:boolean; structured:boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const dragSource = useRef<number | null>(null);
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [dropIndex, setDropIndex] = useState<number>();
   const [source, setSource] = useState(0);
   const [destination, setDestination] = useState(0);
   const [mode, setMode] = useState<"options" | "move" | "duplicate">("options");
@@ -92,20 +94,24 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
     dialog.current?.close();
   }
 
+  function dayAt(event: React.PointerEvent<HTMLButtonElement>) {
+    const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-day-index]");
+    if (!cell || !calendarRef.current?.contains(cell)) return;
+    return Number(cell.getAttribute("data-day-index"));
+  }
+
   function dropTarget(index: number) {
     if (!editable || index < 0 || index >= 3660) return {};
     return {
-      onDragOver(event: React.DragEvent) {
-        if (dragSource.current !== null) event.preventDefault();
-      },
-      onDrop(event: React.DragEvent) {
-        const from = dragSource.current;
-        dragSource.current = null;
-        if (from === null) return;
-        event.preventDefault();
-        transfer(from, index, false);
-      },
+      "data-day-index": index,
+      "data-drop": dropIndex === index ? "active" : undefined,
     };
+  }
+
+  function stopDrag() {
+    dragStart.current = null;
+    setDragging(false);
+    setDropIndex(undefined);
   }
 
   const days = [...parsedDays, ...(editable ? [placeholderDay] : [])];
@@ -138,7 +144,7 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
 
   return (
     <>
-      <div ref={calendarRef} className="flow-root">
+      <div ref={calendarRef} className="flow-root [&_[data-drop=active]]:ring-4 [&_[data-drop=active]]:ring-blue-600">
       <h1 className="m-6 text-5xl font-bold text-center text-gray-800 print:hidden">
         {editable ? <EditableText value={title} onChange={setTitle} placeholder="Title" /> : title}
       </h1>
@@ -204,18 +210,34 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                     {editable && (
                       <button
                         type="button"
-                        draggable
                         data-html2canvas-ignore
-                        className="float-right ml-1 rounded bg-white/90 px-1 text-sm leading-5 text-gray-800 cursor-grab print:hidden"
+                        className="float-right ml-1 rounded bg-white/90 px-1 text-sm leading-5 text-gray-800 cursor-grab touch-none select-none print:hidden"
                         aria-label={"Day options for " + label(index)}
                         title="Day options or drag to swap"
-                        onClick={() => openOptions(index)}
-                        onDragStart={event => {
-                          dragSource.current = index;
-                          event.dataTransfer.effectAllowed = "move";
-                          event.dataTransfer.setData("text/plain", date);
+                        onClick={event => {
+                          if (event.detail === 0) openOptions(index);
                         }}
-                        onDragEnd={() => { dragSource.current = null; }}
+                        onPointerDown={event => {
+                          if (!event.isPrimary || event.button !== 0) return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          dragStart.current = { x: event.clientX, y: event.clientY };
+                        }}
+                        onPointerMove={event => {
+                          const start = dragStart.current;
+                          if (!start || !event.isPrimary) return;
+                          if (!dragging && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return;
+                          setDragging(true);
+                          setDropIndex(dayAt(event));
+                        }}
+                        onPointerUp={event => {
+                          if (!dragStart.current || !event.isPrimary) return;
+                          const target = dayAt(event);
+                          stopDrag();
+                          if (!dragging && target === index) openOptions(index);
+                          else if (target !== undefined) transfer(index, target, false);
+                        }}
+                        onPointerCancel={stopDrag}
+                        onLostPointerCapture={stopDrag}
                       >•••</button>
                     )}
                     <p
