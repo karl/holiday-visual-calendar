@@ -15,7 +15,10 @@ export default function SharedCalendar() {
   const [saved,setSaved] = useState<CalendarState>(), [plan,setPlan] = useState<Plan>();
   const [status,message] = useState("Opening calendar…"), [busy,working] = useState(false);
   const [json,setJson] = useState(""), [images,setImages] = useState<Record<string,string>>({});
-  const [date,setDate] = useState(""), [conflict,setConflict] = useState(false);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const photoDate = useRef("");
+  const [photo, setPhoto] = useState<{file: File; date: string}>();
+  const [conflict,setConflict] = useState(false);
   const [saving,setSaving] = useState(false);
   const [saveFailed,setSaveFailed] = useState(false);
   const [manualLink,setManualLink] = useState("");
@@ -104,16 +107,16 @@ export default function SharedCalendar() {
   }, [editing, saved, plan, dirty, conflict, busy, saving, saveFailed, call]);
 
   useEffect(() => {
-    if (!dirty && !saving) return;
+    if (!dirty && !saving && !photo && !busy) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, saving]);
+  }, [dirty, saving, photo, busy]);
 
-  async function mutate(op: string, body?: BodyInit, extra = "") {
+  const mutate = useCallback(async function mutate(op: string, body?: BodyInit, extra = "") {
     if (!saved || lock.current) return;
     lock.current=true; working(true);
     try {
@@ -121,7 +124,19 @@ export default function SharedCalendar() {
       if (next.editKey) {history.replaceState(null,"","#"+next.editKey);setKey(next.editKey);}
       setSaved(next);setPlan(next.plan);setConflict(false);setManualLink("");message(op.startsWith("rotate") ? "Previous link revoked. Copy the replacement link." : "Saved.");
     } catch(e) {message((e as Error).message);} finally {lock.current=false;working(false);}
-  }
+  }, [saved, call]);
+  useEffect(() => {
+    if (!photo) return;
+    if (conflict || saveFailed || !editing) {
+      setPhoto(undefined);
+      return;
+    }
+    if (dirty || saving || busy || lock.current) return;
+    setPhoto(undefined);
+    message("Uploading photo…");
+    void mutate("photo", photo.file, "&date=" + photo.date);
+  }, [photo, dirty, saving, busy, conflict, saveFailed, editing, mutate]);
+
   async function copy(value: string, isLink = false) {
     try {await navigator.clipboard.writeText(value);message("Copied.");}
     catch {if (isLink) setManualLink(value);message("Select and copy the text.");}
@@ -136,25 +151,39 @@ export default function SharedCalendar() {
     setPlan(makePlan(plan.title,parseISO(plan.start),restored));
   }
   const link = (token: string) => location.origin+location.pathname+"#"+token;
-  const selected = plan.events.some(e=>e.date===date) ? date : plan.events[0]?.date;
+  function choosePhoto(date: string) {
+    photoDate.current = date;
+    photoInput.current?.click();
+  }
+  const uploading = busy || !!photo;
   const photosLoaded = Object.keys(images).length === JSON.parse(assets).length;
   return <main>
     <div className="overflow-x-auto"><div className="min-w-[1200px]"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
-      calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={displayed} saveDays={updateDays} editable={editing && !busy} structured /></div></div>
+      calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={displayed} saveDays={updateDays} editable={editing && !uploading} choosePhoto={conflict || saveFailed ? undefined : choosePhoto} structured /></div></div>
     <section className="p-4 space-y-3 print:hidden">
-      {editing && <fieldset disabled={busy} className="space-y-3">
+      {editing && <fieldset disabled={uploading} className="space-y-3">
         <label>Start date <input type="date" value={plan.start} onChange={e=>{
           if (e.target.value && format(parseISO(e.target.value),"yyyy-MM-dd") === e.target.value)
             setPlan(makePlan(plan.title,parseISO(e.target.value),parsed.days));
         }}/></label>
         {saveFailed && dirty && !conflict && <button className="underline" onClick={()=>setSaveFailed(false)}>Retry save</button>}
         {conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));setPlan(undefined);setSaved(undefined);setConflict(false);setSaveFailed(false);}}>Keep draft in JSON box and load latest</button>}
-        {selected && <div><label>Photo for <select value={selected} onChange={e=>setDate(e.target.value)}>{plan.events.map(e=><option key={e.date}>{e.date}</option>)}</select></label>
-          <label className="ml-3">Choose photo <input type="file" disabled={dirty || saving || conflict} accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" onChange={e=>{
-            const file=e.target.files?.[0];e.target.value="";if(!file)return;
-            if(file.size>4000000){message("Choose a photo under 4 MB. Export a smaller JPEG from iPhone Preview if needed.");return;}
-            void mutate("photo",file,"&date="+selected);
-          }}/></label><button className="underline" onClick={()=>setPlan({...plan,events:plan.events.map(e=>e.date===selected ? {...e,image:undefined} : e)})}>Remove photo</button></div>}
+        <input
+          ref={photoInput}
+          type="file"
+          hidden
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+          onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            if (file.size > 4_000_000) {
+              message("Choose a photo under 4 MB. Export a smaller JPEG from iPhone Preview if needed.");
+              return;
+            }
+            setPhoto({file, date: photoDate.current});
+          }}
+        />
         <details><summary>Sharing links</summary><p>Anyone with the edit link can change the calendar and replace both links.</p>
           {(["view","edit"] as const).map(scope=><div key={scope}>
             <button className="underline mr-3" onClick={()=>copy(link(scope==="edit"?key:saved.viewKey!),true)}>Copy {scope} link</button>
@@ -163,7 +192,7 @@ export default function SharedCalendar() {
       </fieldset>}
       <details><summary>Calendar JSON</summary><textarea aria-label="Calendar JSON" className="w-full border font-mono" rows={5} value={json} onChange={e=>setJson(e.target.value)}/>
         <button className="underline mr-3" onClick={()=>{const text=JSON.stringify(plan,null,2);setJson(text);void copy(text);}}>Copy JSON</button>
-        {editing && <button disabled={busy} className="underline" onClick={()=>{try{setPlan(parsePlan(json));message("Imported.");}catch(e){message((e as Error).message);}}}>Import JSON</button>}</details>
+        {editing && <button disabled={uploading} className="underline" onClick={()=>{try{setPlan(parsePlan(json));message("Imported.");}catch(e){message((e as Error).message);}}}>Import JSON</button>}</details>
       <button disabled={!photosLoaded || busy} className="border rounded px-3 py-1" onClick={async()=>{if(!grid.current)return;try{await saveCalendarImage(grid.current,plan.title);message("PNG downloaded.");}catch{message("PNG export failed.");}}}>Save image</button>
       <p role="status">{saving ? "Saving…" : dirty && !conflict && !saveFailed ? "Waiting to save…" : status}</p>
     </section>
