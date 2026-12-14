@@ -52,7 +52,8 @@ const colors: Record<DayColor, ColorInfo> = {
 };
 
 const placeholderDay: Day = {type:"addPlaceholder"};
-export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calendarRef,editable,structured}: {
+export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calendarRef,editable,structured,choosePhoto}: {
+  choosePhoto?: (date: string) => void;
   title:string; setTitle:(title:string)=>void; startDate:Date; parsedDays:Day[]; saveDays:(days:Day[])=>void;
   calendarRef:RefObject<HTMLDivElement>; editable:boolean; structured:boolean;
 }) {
@@ -166,6 +167,16 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                       {date}
                     </p>
                   </div>
+                  {editable && choosePhoto && (
+                    <button
+                      type="button"
+                      data-html2canvas-ignore
+                      aria-label={`Choose photo for ${date}`}
+                      title="Choose or replace photo"
+                      className="flex-1 min-h-0 cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 print:hidden"
+                      onClick={() => choosePhoto(format(addDays(startDate, index), "yyyy-MM-dd"))}
+                    />
+                  )}
                   <h2
                     className={`text-sm font-bold text-white ${colorInfo.labelBackground} rounded-sm text-center px-1 size`}
                   >
