@@ -1,6 +1,6 @@
 import { addDays, format, getDay } from "date-fns";
-import type { RefObject } from "react";
-import type { Day, DayColor } from "./calendarJson";
+import { useRef, useState, type RefObject } from "react";
+import { palette, type Day, type DayColor } from "./calendarJson";
 import { EditableText } from "./EditableText";
 type ColorInfo = {
   background: string;
@@ -52,11 +52,62 @@ const colors: Record<DayColor, ColorInfo> = {
 };
 
 const placeholderDay: Day = {type:"addPlaceholder"};
-export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calendarRef,editable,structured,choosePhoto}: {
+export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calendarRef,editable,structured,choosePhoto,resolveImage}: {
+  resolveImage?: (image?: string) => string | undefined;
   choosePhoto?: (date: string) => void;
   title:string; setTitle:(title:string)=>void; startDate:Date; parsedDays:Day[]; saveDays:(days:Day[])=>void;
   calendarRef:RefObject<HTMLDivElement>; editable:boolean; structured:boolean;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const dragSource = useRef<number | null>(null);
+  const [source, setSource] = useState(0);
+  const [destination, setDestination] = useState(0);
+  const [mode, setMode] = useState<"options" | "move" | "duplicate">("options");
+  const label = (index: number) => format(addDays(startDate, index), "EEE d MMM yyyy");
+
+  function openOptions(index: number) {
+    setSource(index);
+    setDestination(index + 1 < 3660 ? index + 1 : 0);
+    setMode("options");
+    dialog.current?.showModal();
+  }
+
+  function transfer(from: number, to: number, duplicate: boolean) {
+    const original = parsedDays[from];
+    if (!editable || !original || original.type || from === to || to < 0 || to >= 3660) return;
+    const target = parsedDays[to];
+    if (duplicate && (target?.image || target?.name || target?.description) &&
+        !window.confirm("Replace the contents of " + label(to) + "?")) return;
+    const next = [...parsedDays];
+    next[to] = { ...original };
+    if (!duplicate) next[from] = target ?? { description: "", color: "blue" };
+    saveDays(next);
+    dialog.current?.close();
+  }
+
+  function editDay(change: Day) {
+    const next = [...parsedDays];
+    next[source] = change;
+    saveDays(next);
+    dialog.current?.close();
+  }
+
+  function dropTarget(index: number) {
+    if (!editable || index < 0 || index >= 3660) return {};
+    return {
+      onDragOver(event: React.DragEvent) {
+        if (dragSource.current !== null) event.preventDefault();
+      },
+      onDrop(event: React.DragEvent) {
+        const from = dragSource.current;
+        dragSource.current = null;
+        if (from === null) return;
+        event.preventDefault();
+        transfer(from, index, false);
+      },
+    };
+  }
+
   const days = [...parsedDays, ...(editable ? [placeholderDay] : [])];
 
   // Add padding days to the beginning and end of the month
@@ -102,13 +153,15 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
             className="flex justify-center gap-2 break-inside-avoid-page"
           >
             {week.map((day, dayIndex) => {
+              const index = weekIndex * 7 + dayIndex - numPaddingDaysBeginning;
               if (day.type === "blank") {
-                return <div key={dayIndex} className="size-40" />;
+                return <div key={dayIndex} className="size-40" {...(index < parsedDays.length ? dropTarget(index) : {})} />;
               }
 
               if (day.type === "addPlaceholder") {
                 return (
                   <button
+                    {...dropTarget(index)}
                     data-export-placeholder
                     key={dayIndex}
                     className="size-40 rounded-md hover:bg-gray-100 text-gray-300 hover:text-black print:invisible p-1 text-center"
@@ -121,7 +174,7 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
                 );
               }
 
-              const index = weekIndex * 7 + dayIndex - numPaddingDaysBeginning;
+              const image = resolveImage ? resolveImage(day.image) : day.image;
               const update = (change: Partial<Day>) =>
                 saveDays(parsedDays.map((item, i) => i === index ? { ...item, ...change } : item));
               const deleteDay = () => saveDays(!structured
@@ -141,12 +194,30 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
               return (
                 <div
                   key={dayIndex}
+                  {...dropTarget(index)}
                   className={`group size-40 rounded-md ${colorInfo.background} border-solid border-4 ${colorInfo.border} p-1 flex flex-col justify-between bg-cover bg-center relative`}
                   style={{
-                    backgroundImage: day.image ? `url(${JSON.stringify(day.image)})` : undefined,
+                    backgroundImage: image ? `url(${JSON.stringify(image)})` : undefined,
                   }}
                 >
                   <div>
+                    {editable && (
+                      <button
+                        type="button"
+                        draggable
+                        data-html2canvas-ignore
+                        className="float-right ml-1 rounded bg-white/90 px-1 text-sm leading-5 text-gray-800 cursor-grab print:hidden"
+                        aria-label={"Day options for " + label(index)}
+                        title="Day options or drag to swap"
+                        onClick={() => openOptions(index)}
+                        onDragStart={event => {
+                          dragSource.current = index;
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", date);
+                        }}
+                        onDragEnd={() => { dragSource.current = null; }}
+                      >•••</button>
+                    )}
                     <p
                       className={
                         "float-left px-1 text-sm text-white bg-black rounded-sm bg-opacity-15" +
@@ -200,6 +271,50 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
         ))}
       </div>
       </div>
+      {editable && (
+        <dialog ref={dialog} aria-label="Day options" className="w-80 rounded-xl p-5 shadow-xl backdrop:bg-black/30">
+          <div className="flex items-center justify-between mb-4">
+            <strong>{label(source)}</strong>
+            <button aria-label="Close day options" className="px-2 text-xl" onClick={() => dialog.current?.close()}>×</button>
+          </div>
+          {mode === "options" ? (
+            <>
+              <div className="grid grid-cols-4 gap-2 mb-4" aria-label="Day colour">
+                {palette.map(colour => (
+                  <button key={colour} aria-label={"Set colour to " + colour}
+                    aria-pressed={parsedDays[source]?.color === colour}
+                    className={`h-10 rounded-lg text-white ${colors[colour].labelBackground}`}
+                    onClick={() => editDay({ ...parsedDays[source], color: colour })}>
+                    {parsedDays[source]?.color === colour ? "✓" : ""}
+                  </button>
+                ))}
+              </div>
+              <button className="block w-full py-2 text-left" onClick={() => setMode("move")}>Move day</button>
+              <button className="block w-full py-2 text-left" onClick={() => setMode("duplicate")}>Duplicate day</button>
+              <button className="block w-full py-2 text-left text-red-700" onClick={() => {
+                if (window.confirm("Clear the name, caption and photo for " + label(source) + "?")) {
+                  editDay({ description: "", color: "blue" });
+                }
+              }}>Clear day</button>
+            </>
+          ) : (
+            <>
+              <label>{mode === "move" ? "Swap with" : "Copy to"}
+                <select className="block w-full border rounded p-2 mt-2 mb-4" value={destination}
+                  onChange={event => setDestination(Number(event.target.value))}>
+                  {days.map((item, index) => index !== source && index < 3660 && (
+                    <option key={index} value={index}>{label(index)} {item.description}</option>
+                  ))}
+                </select>
+              </label>
+              <button className="rounded bg-blue-700 text-white px-3 py-2"
+                onClick={() => transfer(source, destination, mode === "duplicate")}>
+                {mode === "move" ? "Swap days" : "Copy day"}
+              </button>
+            </>
+          )}
+        </dialog>
+      )}
     </>
   );
 }

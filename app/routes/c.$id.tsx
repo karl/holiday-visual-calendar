@@ -143,14 +143,16 @@ export default function SharedCalendar() {
   }
   if (!saved || !plan) return <main className="p-4" role="status">{status}</main>;
   const parsed = readPlan(JSON.stringify(plan));
-  const displayed = parsed.days.map(day=>{const asset=photoId(day.image);return asset ? {...day,image:images[asset]} : day;});
-  function updateDays(days: Day[]) {
-    if (!plan) return;
-    // Grid edits change labels, append a day, or blank a date. Preserve each original photo reference.
-    const restored = days.map((day,i)=>({...day,image:parsed.days[i]?.image}));
-    setPlan(makePlan(plan.title,parseISO(plan.start),restored));
+  const link = (token: string) => location.origin + location.pathname + "#" + token;
+  function resolveImage(image?: string) {
+    const asset = photoId(image);
+    return asset ? images[asset] : image;
   }
-  const link = (token: string) => location.origin+location.pathname+"#"+token;
+
+  function updateDays(days: Day[]) {
+    if (plan) setPlan(makePlan(plan.title, parseISO(plan.start), days));
+  }
+
   function choosePhoto(date: string) {
     photoDate.current = date;
     photoInput.current?.click();
@@ -159,7 +161,7 @@ export default function SharedCalendar() {
   const photosLoaded = Object.keys(images).length === JSON.parse(assets).length;
   return <main>
     <div className="overflow-x-auto"><div className="min-w-[1200px]"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
-      calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={displayed} saveDays={updateDays} editable={editing && !uploading} choosePhoto={conflict || saveFailed ? undefined : choosePhoto} structured /></div></div>
+      calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={parsed.days} resolveImage={resolveImage} saveDays={updateDays} editable={editing && !uploading} choosePhoto={conflict || saveFailed ? undefined : choosePhoto} structured /></div></div>
     <section className="p-4 space-y-3 print:hidden">
       {editing && <fieldset disabled={uploading} className="space-y-3">
         <label>Start date <input type="date" value={plan.start} onChange={e=>{
