@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { put, get, del, BlobPreconditionFailedError } from "@vercel/blob";
 import sharp from "sharp";
 import { parsePlan, photoId, type Plan, type Access } from "./saved";
@@ -48,20 +48,16 @@ export async function preparePhoto(input: Uint8Array) {
     return await img.rotate().resize({width:1600,height:1600,fit:"inside",withoutEnlargement:true}).flatten({background:"#fff"}).jpeg({quality:80}).toBuffer();
   } catch { return fail(415, "Choose a still JPEG, PNG or WebP. If your HEIC cannot open, export it as JPEG on iPhone."); }
 }
-type Invite = { nonce: string; expires: string; used: number };
+type Invite = { token: string; expires: string; used: number };
 const invitePath = "invites/current.json";
 const limit = 50;
-function inviteToken(owner: string, nonce: string) {
-  const signature = createHmac("sha256", owner).update("calendar-invite:" + nonce).digest("base64url");
-  return "invite." + nonce + "." + signature;
-}
 
 export function calendars(store = blobStore, now = () => new Date()) {
   async function currentInvite() {
     const obj = await store.read(invitePath);
     if (!obj) return null;
     const row: Invite = await new Response(obj.stream).json();
-    if (!obj.etag || !/^[a-f0-9]{32}$/.test(row.nonce) || !Number.isFinite(Date.parse(row.expires)) ||
+    if (!obj.etag || !/^invite\.[\w-]{43}$/.test(row.token) || !Number.isFinite(Date.parse(row.expires)) ||
         !Number.isInteger(row.used) || row.used < 0 || row.used > limit) {
       return fail(503, "Invite unavailable.");
     }
@@ -77,11 +73,10 @@ export function calendars(store = blobStore, now = () => new Date()) {
     }
   }
 
-  async function reserve(owner: string, token: string) {
-    const nonce = /^invite\.([a-f0-9]{32})\.[\w-]{43}$/.exec(token)?.[1];
-    if (!nonce || !equalSecret(inviteToken(owner, nonce), token)) return fail(403, "Invalid invite.");
+  async function reserve(token: string) {
+    if (!/^invite\.[\w-]{43}$/.test(token)) return fail(403, "Invalid invite.");
     const current = await currentInvite();
-    if (!current || current.row.nonce !== nonce) return fail(403, "This invite has been replaced.");
+    if (!current || !equalSecret(current.row.token, token)) return fail(403, "Invalid or replaced invite.");
     const { row, etag } = current;
     if (now().getTime() >= Date.parse(row.expires)) return fail(410, "This invite has expired.");
     if (row.used >= limit) return fail(410, "All 50 calendars have been created.");
@@ -101,7 +96,7 @@ export function calendars(store = blobStore, now = () => new Date()) {
     return {row, access, revision:obj.etag};
   }
   return {
-    async invite(owner: string, replace = false) {
+    async invite(replace = false) {
       const current = await currentInvite();
       let row = current?.row;
       if (!row || replace) {
@@ -109,15 +104,15 @@ export function calendars(store = blobStore, now = () => new Date()) {
         const month = expiry.getUTCMonth();
         expiry.setUTCFullYear(expiry.getUTCFullYear() + 10);
         if (month !== expiry.getUTCMonth()) expiry.setUTCDate(0);
-        row = { nonce: identifier(), expires: expiry.toISOString(), used: 0 };
+        row = { token: "invite." + secret(), expires: expiry.toISOString(), used: 0 };
         await saveInvite(row, current?.etag);
       }
-      return { token: inviteToken(owner, row.nonce), expires: row.expires, remaining: limit - row.used };
+      return { token: row.token, expires: row.expires, remaining: limit - row.used };
     },
-    async create(text: string, invite?: { owner: string; token: string }) {
+    async create(text: string, token: string) {
       const id = identifier(), editKey = secret(), viewKey = secret();
       const row: Calendar = { plan:validate(text,new Set()), viewKey, editHash:digest(editKey).toString("hex"), day:today(), writes:0 };
-      if (invite) await reserve(invite.owner, invite.token);
+      await reserve(token);
       await store.write(meta(id),JSON.stringify(row),"application/json");
       return {id, editKey, viewKey};
     },

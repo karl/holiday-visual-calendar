@@ -15,7 +15,8 @@ export const links: LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const privatePage = useLocation().pathname.startsWith("/c/");
+  const { pathname } = useLocation();
+  const privatePage = pathname.startsWith("/c/") || pathname.startsWith("/invite");
   return (
     <html lang="en">
       <head>

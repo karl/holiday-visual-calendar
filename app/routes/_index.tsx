@@ -4,7 +4,6 @@ import type { MetaFunction } from "@vercel/remix";
 import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "@remix-run/react";
 import { makePlan, readPlan, type Day, type DayColor } from "../src/calendarJson";
-import { CreateCalendar } from "../src/CreateCalendar";
 import { CalendarGrid } from "../src/CalendarGrid";
 import { useSearchParamForInput } from "../src/useSearchParamForInput";
 
@@ -110,7 +109,6 @@ export default function Index() {
       <CalendarGrid {...{title,setTitle,startDate,parsedDays,saveDays,calendarRef}} editable structured={dated !== null} />
       <CalendarControls>
 
-        {typeof stored !== "string" && <CreateCalendar plan={() => makePlan(title,startDate,parsedDays)} />}
         <EditHolidayCalendar
           startDate={startDate}
           title={title}
