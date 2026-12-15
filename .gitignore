@@ -3,3 +3,6 @@ node_modules
 /build
 .env
 .vercel
+/test-results/
+/playwright-report/
+/.e2e-build/

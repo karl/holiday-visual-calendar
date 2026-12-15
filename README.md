@@ -73,3 +73,17 @@ Include the original value of each changed field (description, colour, name or i
 Full saves, uploads and link rotations still require the exact revision from the latest response in X-Calendar-Revision (legacy If-Match also works). Send one revision header. Missing revisions return 428 revision_missing. A 409 revision_changed means the app read a different revision. A 409 storage_precondition means Blob rejected a conditional write. Re-read and compare to your original before retrying. The editor automatically merges independent draft changes and asks about overlapping edits.
 
 Private JSON reads request identity encoding because a compressed response can carry a weak HTTP ETag. Never strip W/ or skip the storage precondition. If a strong revision is unavailable the server returns 503 revision_unavailable.
+
+## Browser regression tests
+
+Use Node 24. From a clean checkout run:
+
+```sh
+npm ci
+npx playwright install --with-deps chromium firefox webkit
+npm run test:e2e
+```
+
+For a quick check run `npm run test:e2e -- --project=chromium`. For interactive debugging append `--ui` to that command. Playwright starts a compiled Remix app on 127.0.0.1:4184 and stops it afterwards. Leave that port free. Run one worker per server because each fixture resets the single invitation and storage. CI also runs typecheck, the Node tests and the normal production build. On a failed run download the report and use `npx playwright show-report <unpacked-directory>` to inspect screenshots and traces. Keep traces private because they include disposable local edit links.
+
+The Playwright-only Vite config builds into .e2e-build. It replaces the Blob SDK with an in-memory store enforcing conditional writes and simulating weak ETags for compressed responses. Only this test build exposes the fixture reset route. Never deploy it. No Vercel token, production invite, family data or external images are required. Tests exercise the actual calendar API, Sharp image processing, autosave, sharing permissions, two-editor conflicts, exports, old snapshots and the week page. The iPhone project emulates touch and viewport in WebKit. Real iOS camera capture, HEIC decoding and hosted Blob behaviour still require separate checks.
