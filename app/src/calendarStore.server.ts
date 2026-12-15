@@ -14,7 +14,8 @@ export function equalSecret(a: string, b: string) { return timingSafeEqual(diges
 type Calendar = { plan: Plan; viewKey: string; editHash: string; writes: number; day: string };
 export const blobStore = {
   async read(path: string) {
-    const obj = await get(path, {access:"private", useCache:false});
+    // Compressed JSON can have a weak HTTP ETag that Blob rejects on conditional writes.
+    const obj = await get(path, {access:"private", useCache:false, headers: { "Accept-Encoding": "identity" }});
     return obj?.statusCode === 200 ? { stream: obj.stream, etag: obj.blob.etag } : null;
   },
   async write(path: string, data: string | Buffer, contentType: string, etag?: string) {
