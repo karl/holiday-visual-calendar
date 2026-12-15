@@ -59,3 +59,17 @@ Calendar links carry a random 256-bit key in the URL fragment. The app sends it 
 Choose a saved date and upload one still photo of up to 4 MB and 50 megapixels. New uploads are decoded, oriented, resized to 1,600 pixels on the longest edge and saved as JPEG without original metadata. HEIC depends on the installed decoder. If it cannot open a photo, export a smaller JPEG on the iPhone. Each calendar supports 64 uploaded photos and 100 successful changes per UTC day. Removing the last reference blocks access immediately and attempts to delete the object. An interrupted write or failed deletion can leave a private, unreferenced object for manual cleanup. External HTTP(S) image URLs still load from their original hosts.
 
 Copy JSON exports the plan. Uploaded photos use calendar-scoped photo IDs, so the JSON can restore references still attached to that calendar. It does not include the photo bytes. Save image exports a standalone PNG. Old query-string snapshot links still work.
+
+## Concurrent editing and agents
+
+Read /api/calendar/{id} with the edit bearer token. For a single existing date use POST /api/calendar/{id}?op=day&date=2026-12-20 with the same Authorization, matching Origin and a JSON body such as:
+
+```json
+{"expected":{"colour":"blue"},"changes":{"colour":"teal"}}
+```
+
+Include the original value of each changed field (description, colour, name or image). Use null for an absent name or image. Send only fields you intend to edit. This operation checks field values instead of a calendar revision, retries storage races and returns the new state. A 409 field_conflict or day_missing requires review. Never blindly retry with a different expected value.
+
+Full saves, uploads and link rotations still require the exact revision from the latest response in X-Calendar-Revision (legacy If-Match also works). Send one revision header. Missing revisions return 428 revision_missing. A 409 revision_changed means the app read a different revision. A 409 storage_precondition means Blob rejected a conditional write. Re-read and compare to your original before retrying. The editor automatically merges independent draft changes and asks about overlapping edits.
+
+Private JSON reads request identity encoding because a compressed response can carry a weak HTTP ETag. Never strip W/ or skip the storage precondition. If a strong revision is unavailable the server returns 503 revision_unavailable.

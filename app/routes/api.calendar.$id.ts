@@ -34,10 +34,10 @@ async function handle({request,params}: LoaderFunctionArgs | ActionFunctionArgs)
       if (!key.startsWith("invite.")) return fail(403, "Open your invitation link to create a calendar.");
       return json(await service.create((await body(request,128000)).toString(), key), 201);
     }
-    return json(await service.change(id,key,request.headers.get("if-match") ?? "",op,
+    return json(await service.change(id,key,request.headers.get("x-calendar-revision") ?? request.headers.get("if-match") ?? "",op,
       () => body(request,op === "photo" ? 4000000 : 128000), url.searchParams.get("date")));
   } catch (e) {
-    return e instanceof CalendarError ? json({error:e.message},e.status) : json({error:"Storage unavailable. Check the latest saved version before retrying."},503);
+    return e instanceof CalendarError ? json({error:e.message,code:e.code},e.status) : json({error:"Storage unavailable. Check the latest saved version before retrying."},503);
   }
 }
 export const loader = handle;
