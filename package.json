@@ -7,7 +7,8 @@
     "build": "remix vite:build",
     "dev": "remix vite:dev",
     "typecheck": "tsc",
-    "test": "node --import tsx --test app/src/*.test.ts"
+    "test": "node --import tsx --test app/src/*.test.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@remix-run/node": "2.11.1",
@@ -25,8 +26,10 @@
     "sharp": "^0.35.6"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@remix-run/dev": "2.11.1",
     "@remix-run/eslint-config": "2.11.1",
+    "@remix-run/serve": "2.11.1",
     "@types/culori": "^4.0.1",
     "@types/react": "^18.2.20",
     "@types/react-dom": "^18.2.7",
