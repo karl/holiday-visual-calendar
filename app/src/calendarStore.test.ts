@@ -1,3 +1,5 @@
+import { mergePlan } from "./mergePlan";
+import { parsePlan } from "./saved";
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
@@ -14,7 +16,7 @@ function memoryStore() {
       return f ? {stream:new Response(new Uint8Array(f.data)).body!, etag:f.etag} : null;
     },
     async write(path:string, data:string | Buffer, _type:string, tag?:string) {
-      if (tag && files.get(path)?.etag !== tag) throw new CalendarError(409,"Conflict");
+      if (tag && files.get(path)?.etag !== tag) throw new CalendarError(409,"Conflict","storage_precondition");
       const etag = String(++revision);
       files.set(path,{data:Buffer.from(data),etag}); return etag;
     },
@@ -101,4 +103,57 @@ test("replacement and ten-year expiry preserve existing calendars", async () => 
   clock = new Date(expires);
   await assert.rejects(api.create(sample, token), status(410));
   assert.equal((await api.read(created.id, created.viewKey)).access, "view");
+});
+
+test("merge preserves new typing, other days, a changed photo and same-day independent fields", () => {
+  const base = parsePlan(sample), local = parsePlan(sample), remote = parsePlan(sample);
+  local.events[0].description = "New caption";
+  remote.events[0].colour = "teal";
+  remote.events[0].image = "photo:" + "0".repeat(32);
+  remote.events.push({...remote.events[0],date:"2026-12-21"});
+  const result = mergePlan(base,local,remote);
+  assert.deepEqual(result.conflicts,[]);
+  assert.deepEqual(result.plan.events[0],{...remote.events[0],description:"New caption"});
+  assert.deepEqual(result.plan.events[1],remote.events[1]);
+  assert.deepEqual(mergePlan(base,local,local).conflicts,[]);
+});
+
+test("competing field choices preserve unrelated edits and detect delete versus edit", () => {
+  const base = parsePlan(sample), local = parsePlan(sample), remote = parsePlan(sample);
+  local.events[0].colour = "red";
+  local.title = "Winter break";
+  remote.events[0].colour = "pink";
+  remote.events[0].description = "Train";
+  const { conflicts } = mergePlan(base,local,remote);
+  assert.equal(conflicts.length,1);
+  assert.equal(conflicts[0].field,"2026-12-20 · colour");
+  for (const mine of [true,false]) {
+    const result = mergePlan(base,local,remote,{[conflicts[0].field]:mine});
+    assert.equal(result.plan.events[0].colour,mine?"red":"pink");
+    assert.equal(result.plan.events[0].description,"Train");
+    assert.equal(result.plan.title,local.title);
+    assert.equal(result.conflicts.length,0);
+  }
+  local.events = [];
+  assert.equal(mergePlan(base,local,remote).conflicts.length,1);
+});
+
+test("day API retries racing writes, rejects competing values and protects access", async () => {
+  const api = calendars(memoryStore());
+  const {id,editKey,viewKey} = await api.create(sample,(await api.invite()).token);
+  const {revision} = await api.read(id,editKey);
+  const change = (expected: object, changes: object, key = editKey) =>
+    api.change(id,key,"","day",async()=>Buffer.from(JSON.stringify({expected,changes})),"2026-12-20");
+  await assert.rejects(change({colour:"blue"},{colour:"red"},viewKey),status(403));
+  await assert.rejects(change({},{colour:"red"}),status(400));
+  await assert.rejects(change({colour:"blue"},{colour:"invalid"}),status(400));
+  await assert.rejects(change({image:null},{image:"photo:"+"a".repeat(32)}),status(400));
+  await Promise.all([change({colour:"blue"},{colour:"red"}),change({description:"Museum"},{description:"Park"})]);
+  const updated = await api.read(id,editKey);
+  assert.equal(updated.plan.events[0].colour,"red");
+  assert.equal(updated.plan.events[0].description,"Park");
+  assert.equal((await change({colour:"blue"},{colour:"red"})).revision,updated.revision);
+  await assert.rejects(change({colour:"blue"},{colour:"green"}),{code:"field_conflict"});
+  await assert.rejects(api.change(id,editKey,revision,"save",buf,null),{code:"revision_changed"});
+  await assert.rejects(api.change(id,editKey,"","save",buf,null),{code:"revision_missing"});
 });

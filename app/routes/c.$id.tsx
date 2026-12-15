@@ -1,3 +1,4 @@
+import { mergePlan } from "../src/mergePlan";
 import { CalendarControls, Spinner } from "../src/CalendarControls";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "@remix-run/react";
@@ -9,6 +10,8 @@ import { saveCalendarImage } from "../src/saveCalendarImage";
 
 export const headers = () => privateHeaders;
 
+class RevisionConflict extends Error {}
+
 export default function SharedCalendar() {
   const {id} = useParams();
   const endpoint = "/api/calendar/"+id;
@@ -19,8 +22,13 @@ export default function SharedCalendar() {
   const [json,setJson] = useState(""), [images,setImages] = useState<Record<string,string>>({});
   const photoInput = useRef<HTMLInputElement>(null);
   const photoDate = useRef("");
-  const [photo, setPhoto] = useState<{file: File; date: string}>();
-  const [conflict,setConflict] = useState(false);
+  const [photo, setPhoto] = useState<{file: File; date: string; image?: string}>();
+  const [incoming, setIncoming] = useState<CalendarState>();
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
+  const retries = useRef(0);
+  const conflict = !!incoming;
+  const merged = incoming && saved && plan ? mergePlan(saved.plan, plan, incoming.plan, choices) : undefined;
+  const difference = merged?.conflicts[0];
   const [saving,setSaving] = useState(false);
   const [saveFailed,setSaveFailed] = useState(false);
   const [manualLink,setManualLink] = useState("");
@@ -32,7 +40,7 @@ export default function SharedCalendar() {
       headers:{...init.headers,Authorization:"Bearer "+key}});
     if (!response.ok) {
       const error = await response.json().catch(()=>({}));
-      if (response.status === 409) setConflict(true);
+      if (response.status === 409) throw new RevisionConflict(error.error);
       if (response.status === 403) { setSaved(undefined); setPlan(undefined); setManualLink(""); }
       throw Error(error.error ?? "Calendar request failed.");
     }
@@ -49,19 +57,28 @@ export default function SharedCalendar() {
     if (!key) return;
     let live = true;
     async function refresh() {
-      if (lock.current) return;
+      if (lock.current || dirty || conflict || busy || saving || photo) return;
       try {
         const next: CalendarState = await (await call()).json();
         if (!live || lock.current) return;
-        if (dirty) {
-          if (next.revision !== saved?.revision) {setConflict(true);message("A newer version is available. Copy your draft before reloading.");}
-        } else {setSaved(next);setPlan(next.plan);message("");}
+        if (!dirty && !conflict) {setSaved(next);setPlan(next.plan);message("");}
       } catch(e) { if (live) message((e as Error).message); }
     }
     if (!saved) void refresh();
     window.addEventListener("focus",refresh);
     return ()=>{live=false;window.removeEventListener("focus",refresh);};
-  },[key,call,dirty,saved]);
+  },[key,call,dirty,saved,conflict,busy,saving,photo]);
+  // Merge against the current draft, including typing that occurred during the failed save.
+  useEffect(() => {
+    if (!incoming || !merged || difference) return;
+    setSaved(incoming);
+    setPlan(merged.plan);
+    setIncoming(undefined);
+    setChoices({});
+    setSaveFailed(false);
+    message(JSON.stringify(incoming.plan) === JSON.stringify(merged.plan) ? "Up to date." : "Merged changes.");
+  }, [incoming, merged, difference]);
+
   const assets = JSON.stringify([...new Set(plan?.events.map(e=>photoId(e.image)).filter(Boolean) ?? [])].sort());
   useEffect(()=>{
     let live = true; const urls: string[] = [];
@@ -90,15 +107,26 @@ export default function SharedCalendar() {
       try {
         const response = await call("?op=save", {
           method: "POST",
-          headers: {"If-Match": saved.revision},
+          headers: {"X-Calendar-Revision": saved.revision},
           body: JSON.stringify(plan),
         });
         const next: CalendarState = await response.json();
+        retries.current = 0;
         setSaved(next);
         // Keep edits typed while this revision was in flight.
         setPlan(current => current === plan ? next.plan : current);
         message("Saved.");
       } catch (error) {
+        if (error instanceof RevisionConflict && retries.current < 3) {
+          retries.current++;
+          try {
+            const latest: CalendarState = await (await call()).json();
+            if (latest.revision !== saved.revision) {
+              setIncoming(latest);
+              return;
+            }
+          } catch (refreshError) { error = refreshError; }
+        }
         setSaveFailed(true);
         message((error as Error).message);
       } finally {
@@ -110,35 +138,60 @@ export default function SharedCalendar() {
   }, [editing, saved, plan, dirty, conflict, busy, saving, saveFailed, call]);
 
   useEffect(() => {
-    if (!dirty && !saving && !photo && !busy) return;
+    if (!dirty && !saving && !photo && !busy && !conflict) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, saving, photo, busy]);
+  }, [dirty, saving, photo, busy, conflict]);
 
   const mutate = useCallback(async function mutate(op: string, body?: BodyInit, extra = "") {
     if (!saved || lock.current) return;
     lock.current=true; working(true);
     try {
-      const next = await (await call("?op="+op+extra,{method:"POST",headers:{"If-Match":saved.revision},body})).json();
+      let revision = saved.revision;
+      let next: CalendarState & { editKey?: string };
+      for (let attempt = 0; ; attempt++) {
+        try {
+          next = await (await call("?op="+op+extra,{method:"POST",headers:{"X-Calendar-Revision":revision},body})).json();
+          break;
+        } catch (error) {
+          if (!(error instanceof RevisionConflict)) throw error;
+          const latest: CalendarState = await (await call()).json();
+          setSaved(latest);
+          setPlan(latest.plan);
+          if (op !== "photo" || attempt >= 3 || latest.revision === revision) throw error;
+          const date = extra.slice("&date=".length);
+          const before = saved.plan.events.find(e => e.date === date);
+          const after = latest.plan.events.find(e => e.date === date);
+          if (!before || !after || before.image !== after.image)
+            throw Error("The photo or day changed. Check the latest version and choose your photo again.");
+          revision = latest.revision;
+        }
+      }
       if (next.editKey) {history.replaceState(null,"","#"+next.editKey);setKey(next.editKey);}
-      setSaved(next);setPlan(next.plan);setConflict(false);setManualLink("");message(op.startsWith("rotate") ? "Previous link revoked. Copy the replacement link." : "Saved.");
+      setSaved(next);setPlan(next.plan);setManualLink("");message(op.startsWith("rotate") ? "Previous link revoked. Copy the replacement link." : "Saved.");
     } catch(e) {message((e as Error).message);} finally {lock.current=false;working(false);}
   }, [saved, call]);
   useEffect(() => {
     if (!photo) return;
-    if (conflict || saveFailed || !editing) {
+    if (conflict) return;
+    if (saveFailed || !editing) {
       setPhoto(undefined);
       return;
     }
     if (dirty || saving || busy || lock.current) return;
     setPhoto(undefined);
+    const target = saved?.plan.events.find(e=>e.date===photo.date);
+    if (!target || target.image !== photo.image) {
+      message("Day or photo changed. Please choose the photo again.");
+      return;
+    }
     message("Uploading photo…");
     void mutate("photo", photo.file, "&date=" + photo.date);
-  }, [photo, dirty, saving, busy, conflict, saveFailed, editing, mutate]);
+  }, [photo, dirty, saving, busy, conflict, saveFailed, editing, mutate, saved]);
 
   async function copy(value: string, isLink = false) {
     try {await navigator.clipboard.writeText(value);message("Copied.");}
@@ -165,7 +218,7 @@ export default function SharedCalendar() {
     photoDate.current = date;
     photoInput.current?.click();
   }
-  const uploading = busy || !!photo;
+  const uploading = busy || !!photo || conflict;
   const photosLoaded = Object.keys(images).length === JSON.parse(assets).length;
   return <main>
     <div className="overflow-x-auto"><div className="min-w-[1200px]"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
@@ -176,8 +229,17 @@ export default function SharedCalendar() {
         {saving ? "Saving…" : dirty && !conflict && !saveFailed ? "Waiting to save…" :
           busy ? (status === "Uploading photo…" ? status : "Updating link…") : loadingPhotos ? "Loading photos…" : status}
       </p>
-        {editing && saveFailed && dirty && !conflict && <button className="underline" onClick={()=>setSaveFailed(false)}>Retry save</button>}
-        {editing && conflict && <button className="underline" onClick={()=>{setJson(JSON.stringify(plan,null,2));message("");setPlan(undefined);setSaved(undefined);setConflict(false);setSaveFailed(false);}}>Keep draft in JSON box and load latest</button>}
+        {editing && saveFailed && dirty && !conflict && <button className="underline" onClick={()=>{retries.current=0;setSaveFailed(false);}}>Retry save</button>}
+        {editing && difference && <section role="alert" className="mx-auto my-3 max-w-xl space-y-2 rounded-lg border border-amber-400 bg-amber-50 p-4 text-left text-slate-900">
+          <strong>Both editors changed {difference.field}</strong>
+          <p>Choose a version. Your other changes will be kept.</p>
+          {[true, false].map(mine => <button key={String(mine)}
+            className="block w-full rounded border bg-white p-3 text-left hover:border-blue-500"
+            onClick={()=>{retries.current=0;setChoices({...choices,[difference.field]:mine});}}>
+            <strong>{mine ? "Keep mine" : "Use latest"}</strong>
+            <span className="block max-h-32 overflow-auto break-all">{mine ? difference.mine : difference.latest}</span>
+          </button>)}
+        </section>}
     </div>
     <CalendarControls>
       {editing && <fieldset disabled={uploading} className="space-y-3">
@@ -198,7 +260,7 @@ export default function SharedCalendar() {
               message("Choose a photo under 4 MB. Export a smaller JPEG from iPhone Preview if needed.");
               return;
             }
-            setPhoto({file, date: photoDate.current});
+            setPhoto({file, date: photoDate.current, image: plan.events.find(e=>e.date===photoDate.current)?.image});
           }}
         />
         <details><summary>Sharing links</summary><p>Anyone with the edit link can change the calendar and replace both links.</p>
