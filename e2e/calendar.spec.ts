@@ -64,12 +64,21 @@ test("day menu, colour, copying, moving, clearing and deletion", async ({ page, 
 test("opening the menu, changing the start date and adding a day @touch", async ({ page, calendar }) => {
   if (await page.evaluate(() => matchMedia("(hover:none)").matches)) {
     await expect(options(page)).toHaveCSS("opacity", "1");
-    await options(page).tap();
+    // WebKit sends touchscreen coordinates in the scaled visual viewport.
+    const point = await options(page).evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      const view = window.visualViewport!;
+      return {
+        x: (rect.left + rect.width / 2 - view.offsetLeft) * view.scale,
+        y: (rect.top + rect.height / 2 - view.offsetTop) * view.scale,
+      };
+    });
+    await page.touchscreen.tap(point.x, point.y);
   } else {
     await options(page).focus();
     await page.keyboard.press("Enter");
   }
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("Mon 14 Dec 2026");
   await page.keyboard.press("Escape");
   await page.getByRole("button", {name:"+",exact:true}).click();
   await saved(page);
