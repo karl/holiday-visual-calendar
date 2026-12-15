@@ -1,11 +1,13 @@
+import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
 import type { Plan } from "./saved";
 
 type Event = Plan["events"][number];
 export type Difference = { field: string; mine: string; latest: string };
 
-function show(value: unknown) {
+function show(value: unknown): string {
   if (value === undefined) return "(empty)";
   if (typeof value === "string") return value.startsWith("photo:") ? "Uploaded photo" : value || "(blank)";
+  if (value && typeof value === "object" && "description" in value) return String(value.description || "Untitled day");
   return JSON.stringify(value);
 }
 
@@ -20,14 +22,15 @@ export function mergePlan(base: Plan, mine: Plan, latest: Plan, choices: Record<
     return choices[field] === false ? remote : local;
   }
   const title = pick("Title", base.title, mine.title, latest.title);
-  // Shifting the start date moves every event. Never combine two different date layouts blindly.
-  if (mine.start !== latest.start && (mine.start !== base.start || latest.start !== base.start)) {
-    const layout = ({ start, events }: Plan) => ({ start, events });
-    const result = pick("Dates and schedule", layout(base), layout(mine), layout(latest));
-    return { plan: { ...latest, title, ...result }, conflicts };
-  }
-
-  const byDate = (plan: Plan) => new Map(plan.events.map(day => [day.date, day]));
+  // A start-date edit moves the grid. Compare the same grid positions in all three versions.
+  const start = pick("Start date", base.start, mine.start, latest.start);
+  const byDate = (plan: Plan) => {
+    const offset = differenceInCalendarDays(parseISO(start), parseISO(plan.start));
+    return new Map(plan.events.map(day => {
+      const date = offset ? format(addDays(parseISO(day.date), offset), "yyyy-MM-dd") : day.date;
+      return [date, { ...day, date }] as const;
+    }));
+  };
   const before = byDate(base), local = byDate(mine), remote = byDate(latest);
   const dates = new Set([...before.keys(), ...local.keys(), ...remote.keys()]);
   const events: Event[] = [];
@@ -45,5 +48,5 @@ export function mergePlan(base: Plan, mine: Plan, latest: Plan, choices: Record<
     }
     events.push(day);
   }
-  return { plan: { ...latest, title, start: latest.start, events }, conflicts };
+  return { plan: { ...latest, title, start, events }, conflicts };
 }

@@ -3,7 +3,7 @@ import { parsePlan } from "./saved";
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { CalendarError, calendars, preparePhoto } from "./calendarStore.server";
+import { readBlob, CalendarError, calendars, preparePhoto } from "./calendarStore.server";
 import { photoId } from "./saved";
 
 function memoryStore() {
@@ -156,4 +156,29 @@ test("day API retries racing writes, rejects competing values and protects acces
   await assert.rejects(change({colour:"blue"},{colour:"green"}),{code:"field_conflict"});
   await assert.rejects(api.change(id,editKey,revision,"save",buf,null),{code:"revision_changed"});
   await assert.rejects(api.change(id,editKey,"","save",buf,null),{code:"revision_missing"});
+});
+
+test("private JSON requests identity encoding and fails closed on weak storage revisions", async () => {
+  const read = (etag: string) => readBlob("tests/plan.json", async (_path, options) => {
+    assert.equal(new Headers(options.headers).get("accept-encoding"), "identity");
+    assert.equal(options.useCache, false);
+    return {
+      statusCode: 200, stream: new Response("{}").body!, headers: new Headers(),
+      blob: { etag, url:"", pathname:"tests/plan.json", downloadUrl:"", contentType:"application/json",
+        contentDisposition:"", cacheControl:"", uploadedAt:new Date(), size:2 }
+    };
+  });
+  assert.equal((await read('"sample"'))?.etag, '"sample"');
+  await assert.rejects(read('W/"sample"'), {code:"revision_unavailable"});
+  await assert.rejects(read(""), {code:"revision_unavailable"});
+});
+
+test("moving the start date keeps independent edits on their grid days", () => {
+  const base = parsePlan(sample), local = parsePlan(sample), remote = parsePlan(sample);
+  local.start = local.events[0].date = "2026-12-22";
+  remote.events[0].description = "Train";
+  const result = mergePlan(base,local,remote);
+  assert.deepEqual(result.conflicts,[]);
+  assert.equal(result.plan.start,local.start);
+  assert.deepEqual(result.plan.events,[{...remote.events[0],date:local.start}]);
 });

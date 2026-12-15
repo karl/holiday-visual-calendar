@@ -12,12 +12,18 @@ const identifier = () => randomBytes(16).toString("hex");
 const digest = (key: string) => createHash("sha256").update(key).digest();
 export function equalSecret(a: string, b: string) { return timingSafeEqual(digest(a), digest(b)); }
 type Calendar = { plan: Plan; viewKey: string; editHash: string; writes: number; day: string };
+export async function readBlob(path: string, fetchBlob = get) {
+  // Compressed JSON can have a weak HTTP ETag that Blob rejects on conditional writes.
+  const obj = await fetchBlob(path, {access:"private", useCache:false, headers: { "Accept-Encoding": "identity" }});
+  if (obj?.statusCode !== 200) return null;
+  if (path.endsWith(".json") && (!obj.blob.etag || obj.blob.etag.startsWith("W/"))) {
+    await obj.stream.cancel();
+    throw new CalendarError(503, "Storage did not return a strong revision. Please retry.", "revision_unavailable");
+  }
+  return { stream: obj.stream, etag: obj.blob.etag };
+}
 export const blobStore = {
-  async read(path: string) {
-    // Compressed JSON can have a weak HTTP ETag that Blob rejects on conditional writes.
-    const obj = await get(path, {access:"private", useCache:false, headers: { "Accept-Encoding": "identity" }});
-    return obj?.statusCode === 200 ? { stream: obj.stream, etag: obj.blob.etag } : null;
-  },
+  read: (path: string) => readBlob(path),
   async write(path: string, data: string | Buffer, contentType: string, etag?: string) {
     try {
       return (await put(path, data, {access:"private", contentType, addRandomSuffix:false, ...(etag ? {ifMatch:etag} : {})})).etag;
@@ -171,46 +177,46 @@ export function calendars(store = blobStore, now = () => new Date()) {
   };
 
   async function commit(id: string, key: string, revision: string, op: string, readBody: () => Promise<Uint8Array>, date: string | null) {
-      const current = await open(id,key,true);
-      if (op === "day") revision = current.revision;
-      if (!revision) throw new CalendarError(428, "Send X-Calendar-Revision or If-Match.", "revision_missing");
-      if (revision !== current.revision) throw new CalendarError(409, "Calendar revision changed.", "revision_changed");
-      const row = current.row;
-      row.writes = (row.day === today() ? row.writes : 0) + 1;
-      row.day = today();
-      if (row.writes > 100) return fail(429,"Daily limit of 100 changes reached.");
-      const old = refs(row.plan);
-      let newKey: string | undefined, uploaded: string | undefined;
-      if (op === "save") row.plan = validate(new TextDecoder().decode(await readBody()),old);
-      else if (op === "day") {
-        if (!date) return fail(400, "A date is required.");
-        const before = JSON.stringify(row.plan);
-        const patched = patchDay(row.plan, date, new TextDecoder().decode(await readBody()));
-        row.plan = validate(JSON.stringify(patched), old);
-        if (before === JSON.stringify(row.plan))
-          return {plan:row.plan, revision, access:"edit" as const, viewKey:row.viewKey, editKey:undefined};
-      }
-      else if (op === "rotate-view") row.viewKey = secret();
-      else if (op === "rotate-edit") { newKey = secret(); row.editHash = digest(newKey).toString("hex"); }
-      else if (op === "photo") {
-        const event = row.plan.events.find(e => e.date === date);
-        if (!event) return fail(400,"Save this day before adding a photo.");
-        const asset = identifier();
-        event.image = "photo:" + asset;
-        if (refs(row.plan).size > 64) return fail(400,"A calendar can hold 64 photos.");
-        const bytes = await preparePhoto(await readBody());
-        uploaded = photo(id,asset);
-        await store.write(uploaded,bytes,"image/jpeg");
-      } else return fail(400,"Unknown operation.");
-      let next: string;
-      try { next = await store.write(meta(id),JSON.stringify(row),"application/json",revision); }
-      catch (e) {
-        // A transport failure can arrive after the write succeeded. Only a definite conflict is safe to clean up.
-        if (uploaded && e instanceof CalendarError && e.status === 409) await store.remove(uploaded);
-        throw e;
-      }
-      const used = refs(row.plan);
-      await Promise.allSettled([...old].filter(p => !used.has(p)).map(p => store.remove(photo(id,p))));
-      return {plan:row.plan, revision:next, access:"edit" as const, viewKey:row.viewKey, editKey:newKey};
+    const current = await open(id,key,true);
+    if (op === "day") revision = current.revision;
+    if (!revision) throw new CalendarError(428, "Send X-Calendar-Revision or If-Match.", "revision_missing");
+    if (revision !== current.revision) throw new CalendarError(409, "Calendar revision changed.", "revision_changed");
+    const row = current.row;
+    row.writes = (row.day === today() ? row.writes : 0) + 1;
+    row.day = today();
+    if (row.writes > 100) return fail(429,"Daily limit of 100 changes reached.");
+    const old = refs(row.plan);
+    let newKey: string | undefined, uploaded: string | undefined;
+    if (op === "save") row.plan = validate(new TextDecoder().decode(await readBody()),old);
+    else if (op === "day") {
+      if (!date) return fail(400, "A date is required.");
+      const before = JSON.stringify(row.plan);
+      const patched = patchDay(row.plan, date, new TextDecoder().decode(await readBody()));
+      row.plan = validate(JSON.stringify(patched), old);
+      if (before === JSON.stringify(row.plan))
+        return {plan:row.plan, revision, access:"edit" as const, viewKey:row.viewKey, editKey:undefined};
+    }
+    else if (op === "rotate-view") row.viewKey = secret();
+    else if (op === "rotate-edit") { newKey = secret(); row.editHash = digest(newKey).toString("hex"); }
+    else if (op === "photo") {
+      const event = row.plan.events.find(e => e.date === date);
+      if (!event) return fail(400,"Save this day before adding a photo.");
+      const asset = identifier();
+      event.image = "photo:" + asset;
+      if (refs(row.plan).size > 64) return fail(400,"A calendar can hold 64 photos.");
+      const bytes = await preparePhoto(await readBody());
+      uploaded = photo(id,asset);
+      await store.write(uploaded,bytes,"image/jpeg");
+    } else return fail(400,"Unknown operation.");
+    let next: string;
+    try { next = await store.write(meta(id),JSON.stringify(row),"application/json",revision); }
+    catch (e) {
+      // A transport failure can arrive after the write succeeded. Only a definite conflict is safe to clean up.
+      if (uploaded && e instanceof CalendarError && e.status === 409) await store.remove(uploaded);
+      throw e;
+    }
+    const used = refs(row.plan);
+    await Promise.allSettled([...old].filter(p => !used.has(p)).map(p => store.remove(photo(id,p))));
+    return {plan:row.plan, revision:next, access:"edit" as const, viewKey:row.viewKey, editKey:newKey};
   }
 }

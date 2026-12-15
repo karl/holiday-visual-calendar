@@ -71,8 +71,18 @@ export default function SharedCalendar() {
   // Merge against the current draft, including typing that occurred during the failed save.
   useEffect(() => {
     if (!incoming || !merged || difference) return;
+    if (JSON.stringify(incoming.plan) === JSON.stringify(merged.plan)) retries.current = 0;
     setSaved(incoming);
-    setPlan(merged.plan);
+    // A removed private asset cannot be restored by its old ID.
+    const available = new Set(incoming.plan.events.map(day => day.image));
+    let missing = false;
+    const events = merged.plan.events.map(day => {
+      if (!photoId(day.image) || available.has(day.image)) return day;
+      missing = true;
+      return { ...day, image: incoming.plan.events.find(item => item.date === day.date)?.image };
+    });
+    if (missing) window.alert("A photo was removed by another editor. Please upload it again to restore it.");
+    setPlan({ ...merged.plan, events });
     setIncoming(undefined);
     setChoices({});
     setSaveFailed(false);
@@ -166,7 +176,7 @@ export default function SharedCalendar() {
           const date = extra.slice("&date=".length);
           const before = saved.plan.events.find(e => e.date === date);
           const after = latest.plan.events.find(e => e.date === date);
-          if (!before || !after || before.image !== after.image)
+          if (latest.plan.start !== saved.plan.start || !before || !after || before.image !== after.image)
             throw Error("The photo or day changed. Check the latest version and choose your photo again.");
           revision = latest.revision;
         }
