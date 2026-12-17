@@ -231,7 +231,7 @@ export default function SharedCalendar() {
   const uploading = busy || !!photo || conflict;
   const photosLoaded = Object.keys(images).length === JSON.parse(assets).length;
   return <main>
-    <div className="overflow-x-auto"><div className="min-w-[1200px]"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
+    <div className="overflow-x-auto print:overflow-visible"><div className="min-w-[1200px] print:min-w-0"><CalendarGrid title={plan.title} setTitle={title=>setPlan({...plan,title})}
       calendarRef={grid} startDate={parseISO(plan.start)} parsedDays={parsed.days} resolveImage={resolveImage} saveDays={updateDays} editable={editing && !uploading} choosePhoto={conflict || saveFailed ? undefined : choosePhoto} structured /></div></div>
     <div className="text-center text-sm text-slate-600 print:hidden">
       <p role="status" className="flex items-center justify-center gap-2 empty:hidden">

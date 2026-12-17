@@ -155,19 +155,19 @@ export function CalendarGrid({title,setTitle,startDate,parsedDays,saveDays,calen
 
   return (
     <>
-      <div ref={calendarRef} className="flow-root [&_[data-drop=active]]:ring-4 [&_[data-drop=active]]:ring-blue-600">
+      <div ref={calendarRef} className="holiday-calendar flow-root [&_[data-drop=active]]:ring-4 [&_[data-drop=active]]:ring-blue-600">
       <h1 className="m-6 text-5xl font-bold text-center text-gray-800 print:hidden">
         {editable ? <EditableText value={title} onChange={setTitle} placeholder="Title" /> : title}
       </h1>
       <div
-        className="flex flex-col gap-2 p-4"
+        className="flex flex-col gap-2 p-4 print:block print:p-0"
         style={{ WebkitPrintColorAdjust: "exact" }}
       >
         {weeks.map((week, weekIndex) => (
           <div
             data-export-empty={week.some(day => day.type === "addPlaceholder") && week.every(day => day.type) || undefined}
             key={weekIndex}
-            className="flex justify-center gap-2 break-inside-avoid-page"
+            className="calendar-week flex justify-center gap-2 break-inside-avoid-page"
           >
             {week.map((day, dayIndex) => {
               const index = weekIndex * 7 + dayIndex - numPaddingDaysBeginning;

@@ -7,3 +7,44 @@
 body > div > img[width="1"][height="1"][src^="data:image/gif;base64,"] {
   display: inline;
 }
+
+@page holiday {
+  size: landscape;
+  margin: 10mm;
+}
+
+@media print {
+  .holiday-calendar {
+    page: holiday;
+    display: block;
+    print-color-adjust: exact;
+  }
+
+  /* Keep weeks in normal block flow so page breaks fall between rows. */
+  .calendar-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    break-inside: avoid;
+  }
+
+  .calendar-week + .calendar-week {
+    margin-top: 0.5rem;
+  }
+
+  /* Keep the last two weeks together when the page has room for only one. */
+  .calendar-week:has(+ .calendar-week:last-child:not([data-export-empty])),
+  .calendar-week:has(+ .calendar-week + [data-export-empty]) {
+    break-after: avoid;
+  }
+
+  .calendar-week[data-export-empty] {
+    display: none;
+  }
+
+  .calendar-week > * {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    overflow-wrap: anywhere;
+  }
+}
