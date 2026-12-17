@@ -105,7 +105,7 @@ export default function Index() {
     catch { setMessage("Select and copy the JSON in the text box."); }
   }
   return (
-    <div className="min-w-[1200px]">
+    <div className="min-w-[1200px] print:min-w-0">
       <CalendarGrid {...{title,setTitle,startDate,parsedDays,saveDays,calendarRef}} editable structured={dated !== null} />
       <CalendarControls>
 
